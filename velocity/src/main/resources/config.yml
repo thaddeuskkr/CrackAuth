@@ -1,0 +1,137 @@
+# CrackAuth: lets invited players without a Minecraft account join ONE server on this proxy.
+#
+# Keep online-mode = true and modern forwarding in velocity.toml. CrackAuth skips Mojang authentication only for
+# connections that arrive through one of the hostnames below AND name an active account. Every other connection
+# authenticates with Mojang as usual. Players who skip authentication are confined to `server`.
+#
+# Premium players are never affected, and these protections can't be turned off:
+#   - A name that a Minecraft account has, or that a premium player has ever joined this proxy with, can't be
+#     registered and always goes to Mojang authentication, even on a cracked hostname.
+#   - If Mojang can't be asked, a registered name is refused rather than let in.
+#   - Cracked players get offline-mode UUIDs, which can never equal a Minecraft account's UUID.
+
+# Hostnames players type to reach the cracked server, such as cracked.example.net. Point them at this proxy in DNS.
+# Connections through any other hostname are never let in without Mojang authentication.
+hostnames:
+  - cracked.example.net
+
+# The server from velocity.toml's [servers] that cracked players are sent to and confined to.
+server: cracked
+
+# What to do when a name that isn't registered connects through a cracked hostname.
+#   deny: refuse it and tell the player accounts come from invite links. Names that belong to a Minecraft
+#         account still go to Mojang authentication, so premium players who use this hostname get in.
+#   authenticate: send every unregistered name to Mojang authentication.
+unregistered-names: deny
+
+# When players may change their account's name on the website. A name change keeps the player's UUID, so their
+# inventory, permissions and anything else stored by UUID stay. Administrators can always use /crackauth rename.
+#   when-taken: only after a Minecraft account takes the name (someone renamed their Minecraft account to it).
+#               The cracked account can't join under that name any more, so its player picks a new one.
+#   always: whenever they like. Plugins that store data by name rather than UUID will see a new player.
+#   never: only administrators rename accounts.
+renames: when-taken
+
+database:
+  # MariaDB or MySQL. The sign-up website, if you write your own, uses the same tables; see the README.
+  url: "jdbc:mariadb://127.0.0.1:3306/crackauth"
+  username: crackauth
+  # Leave empty and set CRACKAUTH_DB_PASSWORD in the environment instead, to keep it out of this file.
+  password: ""
+  pool-size: 4
+  table-prefix: crackauth_
+
+join:
+  # By default a player just joins, clicks the link the game shows, and approves the connection in a browser signed
+  # in to their account, much like signing in to a TV with a code. That is one step and never sends a password
+  # through the unencrypted Minecraft connection.
+  #
+  # Require a join grant as well: the player signs in on the website and authorizes a join before connecting,
+  # which lets one connection from their address in for grant-minutes. Without it, anyone can connect with an
+  # account's name, but they stay frozen and their code only works in a browser signed in to that account.
+  require-web-grant: false
+  grant-minutes: 10
+  # How much of the address a grant covers. 32 for IPv4 and 128 for IPv6 mean the exact address. IPv6 clients often
+  # rotate within their /64, so 64 is the usual choice there.
+  ipv4-prefix: 32
+  ipv6-prefix: 64
+  # How a player proves it's them once they've joined. Until they do, everything in game is blocked: they can't
+  # move, chat, use commands or touch anything, and they can't be hurt.
+  #   password: type /login <password> in game. Offline-mode connections aren't encrypted, so anyone on the network
+  #             path can read it; keep require-web-grant on when you allow this.
+  #   browser:  approve the connection on the website. The game shows a link that opens the approval page with a
+  #             code filled in, or the player types the code at <public-url>/approve. They approve it from a
+  #             browser signed in to their account.
+  # List both to let players choose. An empty list ([]) means the web grant alone lets them play.
+  login-methods:
+    - browser
+  # Only approve from a browser on the same network as the game (the prefixes above). Stops someone approving a
+  # connection they didn't make from their phone on mobile data, say, but also stops that for the real player.
+  approval-same-network: false
+  # After a player logs in, in game, let their later joins from the same network (the prefixes above) skip the login
+  # for this long: 1d for a day, 7d for a week, or combinations like 1d12h. off to always ask.
+  # Anyone else on that network who knows the account's name could join as them until then, such as housemates or
+  # people on the same mobile network or public Wi-Fi. Changing the password, "Sign out everywhere" on the website
+  # and /crackauth signout <name> all forget it. Joining from a remembered network doesn't extend it.
+  remember-login: off
+  # Seconds a player has to log in before they're disconnected.
+  login-timeout-seconds: 120
+  # Wrong /login passwords allowed in one session before the player is disconnected.
+  max-attempts: 3
+  # Wrong passwords for one account from one address, in game or on the website, before that address is locked out.
+  lockout-failures: 5
+  lockout-minutes: 15
+  # Connection attempts through a cracked hostname allowed per address per minute.
+  attempts-per-minute: 10
+  # When a player connects again while an earlier connection of theirs is still waiting to log in, disconnect the
+  # earlier one. Keeps a stuck connection from locking them out. Connections that have logged in are never replaced.
+  replace-unauthenticated: true
+
+web:
+  # The sign-up and join-authorization website. Put an HTTPS reverse proxy (Caddy, nginx) in front of it.
+  # Accounts are created only through invite links from /crackauth invite; nobody can sign up without one.
+  enabled: true
+  bind: 127.0.0.1
+  port: 8765
+  # The address players open, used in messages and links. Must be https:// in production.
+  public-url: "https://cracked.example.net"
+  # The header your reverse proxy puts the visitor's address in. X-Forwarded-For suits Caddy and most nginx setups;
+  # others are X-Real-IP, CF-Connecting-IP (Cloudflare), True-Client-IP, or Forwarded (the standard one, RFC 7239).
+  # Use the one your proxy sets and overwrites, so a visitor can't put their own value in it.
+  client-address-header: X-Forwarded-For
+  # Addresses allowed to set that header: your reverse proxy. Requests from anywhere else use their own address.
+  # Ranges work too, such as 173.245.48.0/20 or 2400:cb00::/32, for a CDN that connects to the website directly;
+  # list the CDN's published ranges (Cloudflare's are at https://www.cloudflare.com/ips/).
+  trusted-proxies:
+    - 127.0.0.1
+    - "::1"
+  # Requests that change something (signing in, approving, ...) allowed per address per minute.
+  requests-per-minute: 10
+  # The site's main colour, as #rrggbb. Pick one dark enough for white text.
+  accent-color: "#7c3aed"
+  sessions:
+    # Players can stay signed in on a browser. "Keep me signed in" lasts this many days; otherwise the sign-in
+    # ends when the browser closes, or after `hours` at most. Changing a password signs every other browser out.
+    remember-days: 30
+    hours: 12
+
+# What new passwords must look like, on the website and for /crackauth resetpassword. Change it, then run
+# /crackauth reload; it applies to new passwords only. The website shows these rules as a checklist.
+password-policy:
+  min-length: 10
+  # At most 200, so a password always fits in /login.
+  max-length: 128
+  require-lowercase: false
+  require-uppercase: false
+  require-digit: false
+  require-symbol: false
+  # Refuse passwords that contain the player's Minecraft name.
+  forbid-username: true
+
+# Argon2id cost for new password hashes. These are the OWASP minimums; raise them if your proxy has the headroom.
+hashing:
+  memory-kib: 19456
+  iterations: 2
+  parallelism: 1
+
+# Messages and command output prefixes are in messages.yml.

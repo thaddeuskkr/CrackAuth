@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "crackauth",
+  "version": "${version}",
+  "name": "CrackAuth",
+  "description": "Keeps players who skipped Mojang authentication frozen until CrackAuth on Velocity says they logged in",
+  "authors": ["tkkr"],
+  "environment": "server",
+  "mixins": [
+    { "config": "crackauth.mixins.json", "environment": "server" }
+  ],
+  "entrypoints": {
+    "server": [
+      "dev.tkkr.crackauth.fabric.CrackAuthFabric"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${fabricLoaderVersion}",
+    "fabric-api": ">=${fabricApiVersion}",
+    "java": ">=${javaVersion}",
+    "minecraft": "~${minecraftVersion}-"
+  }
+}

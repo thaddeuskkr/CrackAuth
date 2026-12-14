@@ -1,0 +1,42 @@
+plugins {
+    base
+    id("com.gradleup.shadow") version "9.5.1" apply false
+}
+
+allprojects {
+    group = "dev.tkkr.crackauth"
+    version = providers.gradleProperty("projectVersion").get()
+}
+
+subprojects {
+    plugins.withType<JavaPlugin> {
+        extensions.configure<JavaPluginExtension> {
+            toolchain.languageVersion.set(JavaLanguageVersion.of(25))
+        }
+        tasks.withType<JavaCompile>().configureEach {
+            options.encoding = "UTF-8"
+            options.release.set(25)
+            options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:unchecked"))
+        }
+        tasks.withType<Test>().configureEach { useJUnitPlatform() }
+        tasks.withType<Jar>().configureEach {
+            isPreserveFileTimestamps = false
+            isReproducibleFileOrder = true
+        }
+    }
+}
+
+val releaseProjects = subprojects.filter { it.name != "common" }
+tasks.register<Sync>("releaseArtifacts") {
+    group = "build"
+    description = "Stages the CrackAuth runtime jars in build/releases."
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    for (target in releaseProjects) {
+        val jarTask = if (target.name == "velocity") "shadowJar" else "jar"
+        dependsOn("${target.path}:$jarTask")
+        from(target.layout.buildDirectory.dir("libs")) {
+            include("CrackAuth-*-${target.version}.jar")
+        }
+    }
+    into(layout.buildDirectory.dir("releases"))
+}

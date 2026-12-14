@@ -1,0 +1,137 @@
+package dev.tkkr.crackauth.velocity.gate;
+
+import dev.tkkr.crackauth.common.Usernames;
+import dev.tkkr.crackauth.velocity.storage.Account;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SessionsTest {
+    private static final byte[] HOME = {(byte) 203, 0, 113, 7};
+
+    private static Account account(String name) {
+        return new Account(1, Usernames.offlineId(name), name, "hash", Account.Status.ACTIVE, 0, null, null, null,
+                null);
+    }
+
+    @Test
+    void aRenamedAccountPlaysUnderItsOwnIdNotOneFromItsName() {
+        Sessions sessions = new Sessions();
+        UUID kept = Usernames.offlineId("Steve");
+        Account renamed = new Account(1, kept, "Alex", "hash", Account.Status.ACTIVE, 0, null, null, null, null);
+        sessions.expect(renamed, HOME, "203.0.113.7/32", 0);
+
+        assertEquals(kept, sessions.expectedId("Alex", 1).orElseThrow());
+        assertTrue(sessions.expectedId("alex", 1).isEmpty());
+        assertTrue(sessions.expectedId("Alex", 40_000).isEmpty());
+        // The id another plugin or Velocity would calculate from the name is refused.
+        assertTrue(sessions.start(Usernames.offlineId("Alex"), "Alex", HOME, false, 1).isEmpty());
+        sessions.expect(renamed, HOME, "203.0.113.7/32", 0);
+        assertEquals(kept, sessions.start(kept, "Alex", HOME, false, 1).orElseThrow().player());
+    }
+
+    private static Sessions.Session start(Sessions sessions, String name) {
+        sessions.expect(account(name), HOME, "203.0.113.7/32", 0);
+        return sessions.start(Usernames.offlineId(name), name, HOME, false, 1).orElseThrow();
+    }
+
+    @Test
+    void onlyTheGatesDecisionStartsASession() {
+        Sessions sessions = new Sessions();
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 0).isEmpty());
+
+        sessions.expect(account("Steve"), HOME, "203.0.113.7/32", 0);
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", new byte[]{1, 2, 3, 4}, false, 1).isEmpty());
+        sessions.expect(account("Steve"), HOME, "203.0.113.7/32", 0);
+        assertTrue(sessions.start(Usernames.offlineId("steve"), "steve", HOME, false, 1).isEmpty());
+        sessions.expect(account("Steve"), HOME, "203.0.113.7/32", 0);
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 40_000).isEmpty());
+    }
+
+    @Test
+    void aLockedSessionCanBeFoundByItsCodeInAnyForm() {
+        Sessions sessions = new Sessions();
+        Sessions.Session session = start(sessions, "Steve");
+
+        assertEquals(8, session.code().length());
+        assertTrue(session.code().matches("[BCDFGHJKLMNPQRSTVWXZ]{8}"), session.code());
+        assertEquals(session.code().substring(0, 4) + "-" + session.code().substring(4), session.displayCode());
+        assertEquals(session, sessions.byCode(session.displayCode()).orElseThrow());
+        assertEquals(session, sessions.byCode(session.code().toLowerCase()).orElseThrow());
+        assertEquals(session, sessions.byCode(" " + session.displayCode() + " ").orElseThrow());
+        assertTrue(sessions.byCode("AEIOUAEI").isEmpty());
+        assertTrue(sessions.byCode(null).isEmpty());
+    }
+
+    @Test
+    void aCodeStopsWorkingOnceTheSessionLogsInOrEnds() {
+        Sessions sessions = new Sessions();
+        Sessions.Session first = start(sessions, "Steve");
+        sessions.authenticated(first);
+        assertTrue(first.authenticated());
+        assertTrue(sessions.byCode(first.code()).isEmpty());
+        assertFalse(sessions.locked(first.player()));
+
+        Sessions.Session second = start(sessions, "Alex");
+        sessions.end(second.player());
+        assertTrue(sessions.byCode(second.code()).isEmpty());
+    }
+
+    @Test
+    void codesAreRandom() {
+        Sessions sessions = new Sessions();
+        Set<String> codes = new HashSet<>();
+        for (int i = 0; i < 200; i++) {
+            String name = "Player" + i;
+            codes.add(start(sessions, name).code());
+            sessions.end(Usernames.offlineId(name));
+        }
+        assertEquals(200, codes.size());
+    }
+
+    @Test
+    void normalizesOnlyWellFormedCodes() {
+        assertEquals("BCDFGHJK", Sessions.normalizeCode("bcdf-ghjk"));
+        assertNull(Sessions.normalizeCode("BCDF-GHJ"));
+        assertNull(Sessions.normalizeCode("BCDF-GHJKL"));
+        assertNull(Sessions.normalizeCode("BCDF-GHJ1"));
+        assertNull(Sessions.normalizeCode("x".repeat(100)));
+        assertTrue(UUID.randomUUID() != null);
+    }
+
+    @Test
+    void promptsAreRepeatedAtMostEveryTenSeconds() {
+        Sessions sessions = new Sessions();
+        Sessions.Session session = start(sessions, "Steve");
+        assertTrue(session.prompt(100_000));
+        assertFalse(session.prompt(105_000));
+        assertTrue(session.prompt(110_001));
+    }
+
+    @Test
+    void aRememberedLoginStartsTheSessionLoggedIn() {
+        Sessions sessions = new Sessions();
+        Account steve = account("Steve");
+        sessions.expect(steve, HOME, "203.0.113.7/32", true, 0);
+        Sessions.Session session = sessions.start(steve.playerId(), "Steve", HOME, false, 1).orElseThrow();
+
+        assertTrue(session.authenticated());
+        assertTrue(session.remembered());
+        assertFalse(sessions.locked(steve.playerId()));
+        assertTrue(sessions.byCode(session.code()).isEmpty());
+        assertTrue(session.greet());
+        assertFalse(session.greet());
+
+        sessions.expect(steve, HOME, "203.0.113.7/32", false, 0);
+        Sessions.Session asked = sessions.start(steve.playerId(), "Steve", HOME, false, 1).orElseThrow();
+        assertFalse(asked.authenticated());
+        assertFalse(asked.remembered());
+    }
+}

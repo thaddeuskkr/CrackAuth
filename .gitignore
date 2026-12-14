@@ -1,0 +1,42 @@
+# Gradle
+.gradle/
+.kotlin/
+build/
+out/
+
+# Local test servers
+run/
+
+# Website
+web/node_modules/
+web/dist/
+
+# IDEs and editors
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+hs_err_pid*.log
+replay_pid*.log
+
+# Secrets
+.env
+.env.*
+secret.txt
+crackauth-secret.txt

@@ -1,0 +1,189 @@
+# CrackAuth's messages, in MiniMessage (https://docs.advntr.dev/minimessage/format). Run /crackauth reload after
+# editing. Keys you delete come back with their defaults when CrackAuth starts or reloads, and new versions add
+# their new keys here the same way; values you changed are kept.
+#
+# Every message can use <url> (web.public-url) and <host> (the first hostname). Others are listed above each one.
+# Placeholder values are inserted as plain text, so a player's name can't inject formatting. Write \< for a literal <.
+#
+# Commands in messages are clickable. A command that's complete runs when clicked, with <click:run_command:"...">;
+# one that still needs arguments is put in the chat box, with <click:suggest_command:"...">. Placeholders inside a
+# click's quotes are filled in, as in <click:suggest_command:"/crackauth revoke <id>">.
+
+# Put in front of each command's output. '' for none. A reply that spans several lines gets it once, at the start.
+prefixes:
+  # /crackauth's replies.
+  crackauth: '<color:#7c3aed><bold>CrackAuth</bold></color> <dark_gray><bold>»</bold></dark_gray> '
+  # /login's replies, and the other messages in the login section: the login prompt, the welcome, and so on.
+  login: '<color:#7c3aed><bold>CrackAuth</bold></color> <dark_gray><bold>»</bold></dark_gray> '
+
+# Shown on the disconnect screen, so without a prefix.
+disconnect:
+  rate-limited: '<red>Too many connection attempts. Wait a minute and try again.</red>'
+  invalid-name: '<red>That isn''t a valid Minecraft name.</red>'
+  not-registered: '<red>This name isn''t registered for cracked access.</red><newline><gray>Accounts are created from invite links; ask an administrator for one.</gray>'
+  # <name>: the account's name with its registered capitals.
+  wrong-case: '<red>Your account name is <white><name></white>. Join with exactly that name.</red>'
+  banned: '<red>This account is disabled.</red>'
+  # <minutes>: until the lockout ends.
+  locked-out: '<red>Too many wrong passwords from your network. Try again in <minutes> minutes.</red>'
+  premium-check-failed: '<red>Couldn''t check this name with Mojang. Try again in a minute.</red>'
+  # <minutes>: how long an authorization lasts.
+  no-grant: '<red>Authorize this connection first.</red><newline><gray>Sign in at <white><url></white>, choose Authorize a join, then join within <minutes> minutes.</gray>'
+  not-configured: '<red>Cracked access isn''t available right now.</red>'
+  not-authorized: '<red>You can''t join this way.</red>'
+  server-unavailable: '<red>The cracked server isn''t available right now.</red>'
+  error: '<red>Something went wrong. Try again shortly.</red>'
+  denied: '<red>This connection was denied from a browser signed in to your account.</red>'
+  too-many: '<red>Too many wrong passwords.</red>'
+  timeout: '<red>You didn''t log in in time.</red>'
+  account-disabled: '<red>Your account was disabled.</red>'
+  name-claimed: '<red>A Minecraft account with this name just joined, so you can''t play under it any more.</red><newline><gray>Sign in at <white><url></white> to choose a new name, or ask an administrator. You keep everything you had.</gray>'
+  # <name>: the account's new name.
+  renamed: '<yellow>Your account is now called <name>.</yellow><newline><gray>Join again with that name. You keep everything you had.</gray>'
+  replaced: '<red>Your account connected again from somewhere else before this connection logged in.</red>'
+  # <reason>: why the server disconnected the player.
+  kicked: '<red>You were disconnected from the server.</red><newline><reason>'
+
+# Chat messages to cracked players, after prefixes.login.
+login:
+  # Shown on joining, depending on join.login-methods. <seconds>: until an idle player is disconnected.
+  # <link>: the link below, opening the approval page with the code filled in. <code>: the code, click to copy.
+  prompt: '<gold>Finish logging in within <seconds> seconds.</gold><newline><gray>Approve this connection in your browser: </gray><link><newline><gray>or enter <code> at <white><url>/approve</white>, or type <click:suggest_command:"/login "><hover:show_text:"Click to fill in /login"><white>/login \<password></white></hover></click>.</gray>'
+  prompt-browser: '<gold>Approve this connection in your browser within <seconds> seconds:</gold> <link><newline><gray>or enter <code> at <white><url>/approve</white>.</gray>'
+  prompt-password: '<gold>Log in with <click:suggest_command:"/login "><hover:show_text:"Click to fill in /login"><white>/login \<password></white></hover></click> within <seconds> seconds.</gold>'
+  # The text of <link> in the prompts; no prefix.
+  link: '<aqua><u>Open the approval page</u></aqua>'
+  # <name>: the player's name, here and below.
+  approved: '<green>Approved in your browser. Welcome, <name>.</green>'
+  success: '<green>Logged in. Welcome, <name>.</green>'
+  # The login was skipped because of join.remember-login.
+  remembered: '<green>Welcome back, <name>. You logged in from this network recently, so you don''t need to approve this time.</green>'
+  password-disabled: '<red>Logging in with a password is turned off here.</red>'
+  # <remaining>: attempts left in this connection.
+  wrong: '<red>Wrong password. Attempts left: <remaining>.</red>'
+  not-needed: '<gray>You don''t need to log in.</gray>'
+  already: '<gray>You''re already logged in.</gray>'
+  busy: '<gray>Still checking your last attempt.</gray>'
+  # Chat or a command while frozen. The prompt is repeated at most every 10 seconds.
+  required: '<red>Finish logging in first.</red>'
+  error: '<red>Something went wrong. Try again shortly.</red>'
+  # Trying to switch servers.
+  server-denied: '<red>Your account can only play on this server.</red>'
+
+# /crackauth's replies, after prefixes.crackauth. <name> is the account's name wherever it appears.
+crackauth:
+  # /crackauth on its own, and the first line of /crackauth help. <version>: CrackAuth's version.
+  status: '<gray>Running <color:#7c3aed>CrackAuth v<version></color> by tkkr</gray>'
+  status-help: '<gray>Use <click:run_command:"/crackauth help"><hover:show_text:"Click to run /crackauth help"><green>/crackauth help</green></hover></click> to view available commands.</gray>'
+  # One line of /crackauth help per command. <usage>: how to use it. <suggestion>: the command up to its first
+  # argument, which a click fills in.
+  help-entry: '<click:suggest_command:"<suggestion>"><hover:show_text:"Click to fill in <suggestion>"><green><usage></green></hover></click>'
+  help-usage: '<red>Usage: <click:suggest_command:"/crackauth help "><hover:show_text:"Click to fill in /crackauth help">/crackauth help [command]</hover></click></red>'
+  help-unknown: '<red>Unknown command.</red>'
+  # /crackauth help <command>. <command>: its name. <description>: from descriptions below. <usage>, <suggestion>:
+  # as in help-entry. <permission>: what it needs.
+  help-detail-heading: '<color:#7c3aed><bold>/crackauth <command></bold></color>'
+  help-detail-description: '<gray><description></gray>'
+  help-detail-usage: '<gray>Usage: <click:suggest_command:"<suggestion>"><hover:show_text:"Click to fill in <suggestion>"><green><usage></green></hover></click></gray>'
+  help-detail-permission: '<gray>Permission: <white><permission></white></gray>'
+  # A command run without the arguments it needs. <usage>, <suggestion>: as in help-entry.
+  usage: '<red>Usage: <click:suggest_command:"<suggestion>"><hover:show_text:"Click to fill in <suggestion>"><usage></hover></click></red>'
+  # What each command does, for /crackauth help <command>.
+  descriptions:
+    ban: 'Disable an account, sign its browsers out, and disconnect the player if they''re online.'
+    delete: 'Delete an account, and disconnect the player if they''re online.'
+    help: 'Show the commands available to you, or detailed help for one command.'
+    info: 'Show an account''s status, UUID, sign-up and last login.'
+    invite: 'Create an invite link: 1 use and 7d unless you say otherwise. The expiry is a duration (30m, 12h, 7d, 2w), a date (2026-12-31), a date and time (2026-12-31 18:00), or never.'
+    invites: 'List the invite links that still work, with their uses and expiry.'
+    policy: 'Show the password policy.'
+    protect: 'Keep a name from ever being used without a Minecraft account.'
+    reload: 'Reload config.yml and messages.yml, apart from the database, secret and web server settings.'
+    rename: 'Rename an account, with the same checks as sign-up. The player keeps their UUID and data, and is disconnected if online.'
+    resetpassword: 'Set a new random password that meets the policy and show it once. Signs every browser out and disconnects the player if online.'
+    revoke: 'Stop an invite link from working. Accounts it created are kept.'
+    signout: 'Sign every browser out of an account and forget its remembered logins.'
+    unban: 'Re-enable a disabled account.'
+    unprotect: 'Release a protected name. Mojang is still asked on every cracked login.'
+  invalid-name: '<red><name> isn''t a valid name.</red>'
+  no-account: '<red>No account is named <name>.</red>'
+  # <error>: what the database driver said.
+  database-error: '<red>The database couldn''t be reached: <error></red>'
+  failed: '<red>That failed; see the proxy log.</red>'
+  banned: '<green><name> is now disabled.</green>'
+  unbanned: '<green><name> is now active.</green>'
+  deleted: '<green>Deleted <name>.</green>'
+  # <reason>: why the new name can't be used.
+  rename-failed: '<red><reason></red>'
+  # <old>: the previous name. <uuid>: the player's UUID, which doesn't change.
+  renamed: '<green>Renamed <old> to <name>. The player keeps UUID <uuid> and everything stored under it.</green>'
+  # <status>: info-active or info-disabled. <online>: info-online, or nothing. <uuid>, <signed-up>: when.
+  # <signed-up-from>, <invite> and <protected>: the info-... lines below, or nothing. <last-login>: info-last-login
+  # or info-never. <browsers>: how many browsers are signed in.
+  info: |-
+    <gold><name></gold> <gray>(<status><online>)</gray>
+    <gray>  Player UUID: <white><uuid></white></gray>
+    <gray>  Signed up: <white><signed-up></white><signed-up-from></gray><invite>
+    <gray>  Last login: <last-login></gray>
+    <gray>  Signed-in browsers: <white><browsers></white></gray><protected>
+  info-active: 'active'
+  info-disabled: 'disabled'
+  info-online: ', online'
+  # <address>: where from.
+  info-from: ' from <white><address></white>'
+  # <id>: the invite's number.
+  info-invite: '<newline><gray>  Invite: <white>#<id></white></gray>'
+  # <time>, <address>: when and where from.
+  info-last-login: '<white><time></white> from <white><address></white>'
+  info-never: '<white>never</white>'
+  info-protected: '<newline><yellow>  A premium player has used this name, so this account can''t join under it. <click:suggest_command:"/crackauth rename <name> "><hover:show_text:"Click to fill in /crackauth rename <name>"><white>/crackauth rename <name> \<new name></white></hover></click> gives it a new one.</yellow>'
+  # <reason>: what's wrong with the uses or expiry given.
+  invite-invalid: '<red><reason></red>'
+  # <id>: the invite's number. <uses>, <expires>: the invite-uses-... and invite-expires-... text below.
+  # <link>: the link, click to copy.
+  invite-created: |-
+    <green>Invite #<id> (<uses>, <expires>):</green>
+    <aqua><hover:show_text:'Click to copy'><link></hover></aqua>
+    <gray>Anyone with this link can create an account. It isn't shown again; revoke it with <click:suggest_command:"/crackauth revoke <id>"><hover:show_text:"Click to fill in /crackauth revoke <id>"><white>/crackauth revoke <id></white></hover></click>.</gray>
+  invite-uses-unlimited: 'unlimited uses'
+  invite-uses-one: '1 use'
+  # <count>: how many.
+  invite-uses-many: '<count> uses'
+  invite-expires-never: 'never expires'
+  # <time>: when.
+  invite-expires-at: 'expires <time>'
+  invites-none: '<gray>No invite links work right now. Create one with <click:suggest_command:"/crackauth invite "><hover:show_text:"Click to fill in /crackauth invite"><white>/crackauth invite</white></hover></click>.</gray>'
+  # <count>: how many follow, one invites-entry each.
+  invites-header: '<gold>Working invite links: <count></gold>'
+  # <id>, <expires> (as in invite-created). <used>: invites-used or invites-used-unlimited. <by>: invites-by, or
+  # nothing. <revoke>: invites-revoke.
+  invites-entry: '<white>#<id></white><gray>  <used>, <expires><by>  </gray><revoke>'
+  # <uses>: how many accounts it created. <max>: its limit.
+  invites-used: '<uses>/<max> used'
+  invites-used-unlimited: '<uses> used'
+  # <creator>: who created it.
+  invites-by: ', by <creator>'
+  # <id>: the invite's number.
+  invites-revoke: '<click:suggest_command:"/crackauth revoke <id>"><hover:show_text:"Click to fill in /crackauth revoke <id>"><red>[revoke]</red></hover></click>'
+  # <id>: the invite's number.
+  revoke-missing: '<red>No working invite #<id>.</red>'
+  revoked: '<green>Invite #<id> no longer works. Accounts it created are kept.</green>'
+  # <rule>: one requirement of the password policy.
+  policy-rule: '<gray>• <rule></gray>'
+  # <rules>: one policy-rule per line.
+  policy: |-
+    <gold>New passwords need:</gold>
+    <rules>
+    <dark_gray>Change password-policy in config.yml, then <click:run_command:"/crackauth reload"><hover:show_text:"Click to run /crackauth reload"><u>/crackauth reload</u></hover></click>.</dark_gray>
+  # <password>: the new password, click to copy.
+  password-reset: '<green>New password for <name>: </green><white><hover:show_text:''Click to copy''><password></hover></white><gray>  Give it to them privately; they should change it on the website.</gray>'
+  # <count>: how many browsers were signed out. <forgotten>: signed-out-forgotten, or nothing.
+  signed-out: '<green>Signed <name> out of every browser (<count> signed in).<forgotten></green>'
+  # <count>: how many remembered logins were forgotten.
+  signed-out-forgotten: ' Forgot <count> remembered network(s).'
+  protected: '<green><name> can no longer be used without a Minecraft account.</green>'
+  unprotect-missing: '<red><name> isn''t protected.</red>'
+  unprotected: '<green><name> is no longer protected. Mojang is still asked on every cracked login, so a name a Minecraft account has now stays refused.</green>'
+  reloaded: '<green>CrackAuth reloaded.</green>'
+  # <note>: something about the reload to know, one line each.
+  reload-note: '<yellow>• <note></yellow>'

@@ -1,0 +1,56 @@
+# Earlier bundled defaults, by file and dotted key. When CrackAuth starts or reloads, a value in your file that
+# still equals one of these was never changed, so it is replaced with the current default, or removed if the key
+# no longer exists. Not for editing.
+messages.yml:
+  login.prompt:
+    - '<gold>Finish logging in within <seconds> seconds.</gold><newline><gray>Approve this connection in your browser: </gray><link><newline><gray>or enter <code> at <white><url>/approve</white>, or type <white>/login \<password></white>.</gray>'
+  login.prompt-password:
+    - '<gold>Log in with <white>/login \<password></white> within <seconds> seconds.</gold>'
+  # Retired: a crackauth.help still at one of these is removed.
+  crackauth.help:
+    - |-
+        <gold>Commands:</gold>
+        <gray>/crackauth invite [uses|unlimited] [expiry] - create an invite link (default: 1 use, 7d)</gray>
+        <gray>    expiry: 30m, 12h, 7d, 2w, 2026-12-31, 2026-12-31 18:00, or never</gray>
+        <gray>/crackauth invites - list invite links that still work</gray>
+        <gray>/crackauth revoke \<id> - stop an invite link from working</gray>
+        <gray>/crackauth ban \<name> / unban \<name> - disable or re-enable an account</gray>
+        <gray>/crackauth delete \<name> - delete an account</gray>
+        <gray>/crackauth info \<name> - show an account</gray>
+        <gray>/crackauth resetpassword \<name> - set a new random password and sign out every browser</gray>
+        <gray>/crackauth signout \<name> - sign every browser out of an account and forget its remembered logins</gray>
+        <gray>/crackauth rename \<name> \<new name> - rename an account; the player keeps their UUID and data</gray>
+        <gray>/crackauth protect \<name> / unprotect \<name> - keep a premium name from cracked use, or release it</gray>
+        <gray>/crackauth policy - show the password policy</gray>
+        <gray>/crackauth reload - re-read config.yml and messages.yml</gray>
+    - |-
+        <gold>Commands:</gold>
+        <white><click:suggest_command:"/crackauth invite "><hover:show_text:"Click to fill in /crackauth invite">/crackauth invite [uses|unlimited] [expiry]</hover></click></white><gray> - create an invite link (default: 1 use, 7d)</gray>
+        <gray>    expiry: 30m, 12h, 7d, 2w, 2026-12-31, 2026-12-31 18:00, or never</gray>
+        <white><click:run_command:"/crackauth invites"><hover:show_text:"Click to run /crackauth invites">/crackauth invites</hover></click></white><gray> - list invite links that still work</gray>
+        <white><click:suggest_command:"/crackauth revoke "><hover:show_text:"Click to fill in /crackauth revoke">/crackauth revoke \<id></hover></click></white><gray> - stop an invite link from working</gray>
+        <white><click:suggest_command:"/crackauth ban "><hover:show_text:"Click to fill in /crackauth ban">/crackauth ban \<name></hover></click> / <click:suggest_command:"/crackauth unban "><hover:show_text:"Click to fill in /crackauth unban">unban \<name></hover></click></white><gray> - disable or re-enable an account</gray>
+        <white><click:suggest_command:"/crackauth delete "><hover:show_text:"Click to fill in /crackauth delete">/crackauth delete \<name></hover></click></white><gray> - delete an account</gray>
+        <white><click:suggest_command:"/crackauth info "><hover:show_text:"Click to fill in /crackauth info">/crackauth info \<name></hover></click></white><gray> - show an account</gray>
+        <white><click:suggest_command:"/crackauth resetpassword "><hover:show_text:"Click to fill in /crackauth resetpassword">/crackauth resetpassword \<name></hover></click></white><gray> - set a new random password and sign out every browser</gray>
+        <white><click:suggest_command:"/crackauth signout "><hover:show_text:"Click to fill in /crackauth signout">/crackauth signout \<name></hover></click></white><gray> - sign every browser out of an account and forget its remembered logins</gray>
+        <white><click:suggest_command:"/crackauth rename "><hover:show_text:"Click to fill in /crackauth rename">/crackauth rename \<name> \<new name></hover></click></white><gray> - rename an account; the player keeps their UUID and data</gray>
+        <white><click:suggest_command:"/crackauth protect "><hover:show_text:"Click to fill in /crackauth protect">/crackauth protect \<name></hover></click> / <click:suggest_command:"/crackauth unprotect "><hover:show_text:"Click to fill in /crackauth unprotect">unprotect \<name></hover></click></white><gray> - keep a premium name from cracked use, or release it</gray>
+        <white><click:run_command:"/crackauth policy"><hover:show_text:"Click to run /crackauth policy">/crackauth policy</hover></click></white><gray> - show the password policy</gray>
+        <white><click:run_command:"/crackauth reload"><hover:show_text:"Click to run /crackauth reload">/crackauth reload</hover></click></white><gray> - re-read config.yml and messages.yml</gray>
+  crackauth.info-protected:
+    - '<newline><yellow>  A premium player has used this name, so this account can''t join under it. /crackauth rename <name> \<new name> gives it a new one.</yellow>'
+  crackauth.invite-created:
+    - |-
+        <green>Invite #<id> (<uses>, <expires>):</green>
+        <aqua><hover:show_text:'Click to copy'><link></hover></aqua>
+        <gray>Anyone with this link can create an account. It isn't shown again; revoke it with /crackauth revoke <id>.</gray>
+  crackauth.invites-none:
+    - '<gray>No invite links work right now. Create one with /crackauth invite.</gray>'
+  crackauth.invites-revoke:
+    - '<red>[revoke]</red>'
+  crackauth.policy:
+    - |-
+        <gold>New passwords need:</gold>
+        <rules>
+        <dark_gray>Change password-policy in config.yml, then /crackauth reload.</dark_gray>

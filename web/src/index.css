@@ -1,0 +1,126 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/archivo/standard.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+    --color-verdigris-tint: var(--verdigris-tint);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    /* Near-black with a hint of violet; the accent is the admin's colour (web.accent-color). */
+    --background: #0b0a0f;
+    --foreground: #ecebf3;
+    --card: #14131a;
+    --card-foreground: #ecebf3;
+    --popover: #1a1922;
+    --popover-foreground: #ecebf3;
+    --brand: #7c3aed;
+    /* Lightened so text and links in the accent stay readable on the dark background. */
+    --primary: color-mix(in oklab, var(--brand) 72%, white);
+    --primary-foreground: color-mix(in oklab, var(--brand) 22%, black);
+    --secondary: #211f2a;
+    --secondary-foreground: #ecebf3;
+    --muted: #211f2a;
+    --muted-foreground: #a3a0b3;
+    --accent: color-mix(in oklab, var(--brand) 26%, #14131a);
+    --accent-foreground: color-mix(in oklab, var(--brand) 35%, white);
+    --verdigris-tint: var(--accent);
+    --destructive: #f87171;
+    --border: #2a2834;
+    --input: #363342;
+    --ring: var(--primary);
+    --chart-1: var(--primary);
+    --chart-2: #a3a0b3;
+    --chart-3: #6f6c7e;
+    --chart-4: #4a4757;
+    --chart-5: #ecebf3;
+    --radius: 0.5rem;
+    --sidebar: #14131a;
+    --sidebar-foreground: #ecebf3;
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: var(--accent);
+    --sidebar-accent-foreground: var(--accent-foreground);
+    --sidebar-border: #2a2834;
+    --sidebar-ring: var(--ring);
+    color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+/* Headings and the join pass use Archivo's wide cuts; body text is Geist. */
+@utility font-wide {
+  font-stretch: 125%;
+}
+
+@utility font-semi-wide {
+  font-stretch: 112%;
+}
+
+/* The join pass: a card with a notch cut from each side where the stub tears off. */
+@utility pass-notches {
+  --notch: 0.75rem;
+  mask:
+    radial-gradient(circle at 0 var(--notch-y, 50%), transparent var(--notch), #000 calc(var(--notch) + 0.5px)) left / 51% 100% no-repeat,
+    radial-gradient(circle at 100% var(--notch-y, 50%), transparent var(--notch), #000 calc(var(--notch) + 0.5px)) right / 51% 100% no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
