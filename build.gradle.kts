@@ -1,6 +1,8 @@
 plugins {
     base
     id("com.gradleup.shadow") version "9.5.1" apply false
+    id("net.minecraftforge.gradle") version "7.0.36" apply false
+    id("net.neoforged.moddev") version "2.0.150" apply false
 }
 
 allprojects {
@@ -20,6 +22,7 @@ subprojects {
         }
         tasks.withType<Test>().configureEach { useJUnitPlatform() }
         tasks.withType<Jar>().configureEach {
+            from(rootProject.file("LICENSE")) { into("META-INF"); rename { "LICENSE-CrackAuth.txt" } }
             isPreserveFileTimestamps = false
             isReproducibleFileOrder = true
         }

@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="${forgeVersionRange}"
+license="MIT"
+
+[[mods]]
+modId="crackauth"
+version="${version}"
+displayName="CrackAuth"
+description='''Keeps players who skipped Mojang authentication frozen until CrackAuth on Velocity says they logged in'''
+authors="tkkr"
+displayTest="IGNORE_ALL_VERSION"
+features={java_version="[${javaVersion},)"}
+
+[[dependencies.crackauth]]
+modId="forge"
+mandatory=true
+versionRange="${forgeVersionRange}"
+ordering="NONE"
+side="SERVER"
+
+[[dependencies.crackauth]]
+modId="minecraft"
+mandatory=true
+versionRange="${minecraftVersionRange}"
+ordering="NONE"
+side="SERVER"

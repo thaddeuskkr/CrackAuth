@@ -7,8 +7,18 @@ Minecraft accounts aren't affected.
 |---|---|---|
 | Velocity plugin | `CrackAuth-Velocity-<version>.jar` | the proxy's `plugins/` |
 | Fabric mod | `CrackAuth-Fabric-<minecraft>-<version>.jar` | the cracked backend's `mods/`, with Fabric API |
+| Forge mod | `CrackAuth-Forge-<minecraft>-<version>.jar` | the cracked backend's `mods/` |
+| NeoForge mod | `CrackAuth-NeoForge-<minecraft>-<version>.jar` | the cracked backend's `mods/` |
 
-The Fabric mod is built for Minecraft 26.1, 26.2, 26.3 and 26.4. Both parts need Java 25.
+The backend needs one mod, for its loader and Minecraft version:
+
+| Loader | Minecraft |
+|---|---|
+| Fabric | 26.1, 26.2, 26.3, 26.4 |
+| Forge | 26.3, 26.4 |
+| NeoForge | 26.3, 26.4 |
+
+Each jar also runs on its version's patch releases (`CrackAuth-Forge-26.3` runs on 26.3.x). Every part needs Java 25.
 
 ## How it works
 
@@ -58,9 +68,10 @@ same name.
    every cracked login is refused.
 6. Restart the proxy.
 
-### 2. The cracked backend (Fabric)
+### 2. The cracked backend (Fabric, Forge or NeoForge)
 
-1. Put `CrackAuth-Fabric-<minecraft>-<version>.jar` and Fabric API in `mods/`, alongside your modern forwarding mod.
+1. Put the CrackAuth jar for your loader and Minecraft version in `mods/` (on Fabric, with Fabric API), alongside your
+   modern forwarding mod, such as Proxy Compatible Forge on Forge.
 2. Keep `online-mode=false` in `server.properties`. Turn the whitelist off, or whitelist the players' UUIDs
    (`/crackauth info <name>` shows them).
 3. Give it the **same** secret: `CRACKAUTH_SECRET`, `CRACKAUTH_SECRET_FILE`, or `config/crackauth-secret.txt`.
@@ -225,3 +236,7 @@ Needs Java 25 and Node.js with npm.
 ```
 
 The jars land in `build/releases/`.
+
+## License
+
+CrackAuth is released under the [MIT License](LICENSE).

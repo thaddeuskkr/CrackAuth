@@ -18,12 +18,19 @@ sourceSets {
     main {
         java.setSrcDirs(listOf(
             rootProject.file("fabric/src/main/java"),
+            rootProject.file("minecraft-common/src/main/java"),
             rootProject.file("common/src/main/java")
         ))
-        resources.setSrcDirs(listOf(rootProject.file("fabric/src/main/resources")))
+        resources.setSrcDirs(listOf(
+            rootProject.file("fabric/src/main/resources"),
+            rootProject.file("minecraft-common/src/main/resources")
+        ))
     }
     test {
-        java.setSrcDirs(listOf(rootProject.file("fabric/src/test/java")))
+        java.setSrcDirs(listOf(
+            rootProject.file("fabric/src/test/java"),
+            rootProject.file("minecraft-common/src/test/java")
+        ))
         resources.setSrcDirs(emptyList<File>())
     }
 }

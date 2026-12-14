@@ -1,4 +1,4 @@
-package dev.tkkr.crackauth.fabric;
+package dev.tkkr.crackauth.minecraft;
 
 import dev.tkkr.crackauth.common.AuthFrame;
 import net.minecraft.network.protocol.Packet;

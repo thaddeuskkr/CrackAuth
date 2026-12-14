@@ -1,0 +1,207 @@
+name: CrackAuth CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Keep version-change runs queued when more commits land on main.
+  queue: max
+
+jobs:
+  plan:
+    name: Plan builds
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+      release_tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Generate the build matrix
+        id: targets
+        run: python3 .github/scripts/release_matrix.py
+      - name: Detect a project version change
+        id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          read_version() {
+            sed -n 's/^projectVersion=//p' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+          }
+
+          version=$(read_version < gradle.properties)
+          if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+            echo "No previous main commit is available. Skipping release."
+            exit 0
+          fi
+          if ! previous_properties=$(git show "$BEFORE_SHA:gradle.properties" 2>/dev/null); then
+            echo "::warning::Cannot read gradle.properties from the previous main commit. Skipping release."
+            exit 0
+          fi
+          previous_version=$(read_version <<< "$previous_properties")
+          if [[ "$version" == "$previous_version" ]]; then
+            echo "projectVersion is unchanged. Skipping release."
+            exit 0
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+            echo "Set a single release version in gradle.properties under projectVersion." >&2
+            exit 1
+          fi
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and test ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set up Node.js for the website
+        if: matrix.name == 'velocity'
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Lint and type-check the website
+        if: matrix.name == 'velocity'
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run typecheck
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Run checks and stage the runtime jar
+        env:
+          BUILD_PROJECTS: ${{ matrix.projects }}
+        run: ./gradlew check releaseArtifacts "-PreleaseBuildProjects=$BUILD_PROJECTS" --no-daemon
+      - name: Upload the runtime jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: crackauth-target-${{ matrix.name }}
+          path: build/releases/CrackAuth-*.jar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  assemble:
+    name: Assemble tested jars
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: crackauth-target-*
+          path: build/ci-release
+      - name: Collect one runtime jar per matrix target
+        env:
+          BUILD_MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          destination = Path("build/releases")
+          destination.mkdir(parents=True)
+          for entry in json.loads(os.environ["BUILD_MATRIX"])["include"]:
+              directory = Path("build/ci-release") / f"crackauth-target-{entry['name']}"
+              jars = list(directory.glob("CrackAuth-*.jar"))
+              if len(jars) != 1:
+                  raise SystemExit(f"Expected one runtime jar in {directory}, found {len(jars)}")
+              target = destination / jars[0].name
+              if target.exists():
+                  raise SystemExit(f"Duplicate runtime jar: {target.name}")
+              shutil.copy2(jars[0], target)
+          PY
+      - name: Upload all tested jars
+        uses: actions/upload-artifact@v7
+        with:
+          name: CrackAuth
+          path: build/releases/CrackAuth-*.jar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  github-release:
+    name: Create GitHub release
+    needs: [plan, assemble]
+    if: github.event_name == 'push' && needs.plan.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare release notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG" && [[ "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" != "$GITHUB_SHA" ]]; then
+            echo "$RELEASE_TAG already points to a different commit. Bump projectVersion." >&2
+            exit 1
+          fi
+
+          previous=$(git tag --merged HEAD --sort=-version:refname --list 'v[0-9]*' \
+            | awk -v current="$RELEASE_TAG" '$0 != current && !found { print; found = 1 }')
+          revisions=HEAD
+          if [[ -n "$previous" ]]; then
+            revisions="$previous..HEAD"
+          fi
+          git log "$revisions" --no-merges --format='- %s (%h)' > "$RUNNER_TEMP/crackauth-changelog.md"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: CrackAuth
+          path: build/releases
+
+      - name: Publish the tested jars on GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release $RELEASE_TAG already exists."
+            exit 0
+          fi
+          args=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" build/releases/CrackAuth-*.jar "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "CrackAuth $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/crackauth-changelog.md"

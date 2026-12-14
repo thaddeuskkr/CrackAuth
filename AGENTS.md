@@ -10,8 +10,9 @@ implementation detail below, and update both when behaviour changes.
 | `common/` | Code shared by both sides: `AuthFrame` (HMAC frame), `NonceCache`, `Secrets` (secret lookup), `Usernames`. |
 | `velocity/` | The Velocity plugin. Packages: `gate` (join gate, `/login`, sessions, renames), `mojang` (premium-name checks), `security` (hashing, invite tokens, rate limits, lockouts, address prefixes), `storage` (SQL store), `web` (built-in web server and API), `config` (settings, `config.yml`/`messages.yml` loading and upgrading), `command`. |
 | `velocity/src/main/resources/` | Default `config.yml` and `messages.yml` (every key documented inline), and `superseded.yml` (message values shipped by earlier versions, used when upgrading). |
-| `fabric/` | The Fabric mod source, shared by every target. `fabric/targets/<minecraft>/` are per-version Gradle projects using `fabric/build.gradle.kts`. |
-| `web/` | The website: React, Tailwind CSS and shadcn/ui, built with Vite. Has its own `.git`. |
+| `minecraft-common/` | Backend mod code shared by every loader and Minecraft version: `CrackAuthBackend` (locking, frames, timeout), `AuthPayload`, `Locks`, `LockedPackets` and the mixins (`crackauth.mixins.json`). Its tests run on every mod target. |
+| `fabric/`, `forge/`, `neoforge/` | Each loader's glue: events and `crackauth:auth` networking wired to `CrackAuthBackend`, plus mod metadata. `<loader>/targets/<minecraft>/` are per-version Gradle projects using `<loader>/build.gradle.kts`. |
+| `web/` | The website: React, Tailwind CSS and shadcn/ui, built with Vite. |
 
 ## Building and testing
 
@@ -22,13 +23,40 @@ Needs Java 25 and Node.js with npm.
 ```
 
 - Jars land in `build/releases/`. The Velocity jar is the shadow jar.
-- `-PfabricTargets=26.3` builds only that Fabric target; `-PfabricTargets=none` builds only the Velocity plugin.
-- Fabric targets are listed in `settings.gradle.kts` (26.1–26.4).
+- Mod targets are listed per loader in `gradle/mod-targets.json` (Fabric 26.1–26.4, Forge and NeoForge 26.3–26.4),
+  read by `settings.gradle.kts` and by CI. Projects are named `<loader>-<minecraft>`.
+- `-PreleaseBuildProjects=":forge-26.3"` (or `":velocity"`, or several separated by spaces) includes only those
+  projects; CI builds each jar in its own job this way.
+- Minecraft 26.x is unobfuscated, so the shared mixins use official names with `remap = false` and need no refmap on
+  any loader. Forge reads them from the jar manifest's `MixinConfigs`, NeoForge from `neoforge.mods.toml`, Fabric from
+  `fabric.mod.json`.
 - The Velocity build runs `npm ci` and `npm run build` in `web/` and puts `web/dist` into the jar's `web/` folder.
-- Tests run on every target. The Fabric tests start Minecraft through Fabric Loader's JUnit support and check that
-  every mixin applied (`MixinsAppliedTest`).
+- Tests run on every target. The Fabric and NeoForge tests start Minecraft through the loader's JUnit support (Fabric
+  Loader's, ModDevGradle's `unitTest`) and check that every mixin applied (`MixinsAppliedTest`). ForgeGradle has no
+  such support, so Forge's `MixinTargetsTest` checks that the injected methods exist in Forge's patched Minecraft.
 - Website alone: `npm run dev` in `web/` with a CrackAuth running locally on port 18765; Vite forwards `/api` to it.
   `npm run lint`, `npm run typecheck` and `npm run format` (Prettier) are available.
+
+## Mod loaders
+
+Only the proxy uses `crackauth:auth`; clients never register it, so each loader has to accept it on vanilla connections:
+
+- Fabric registers `AuthPayload` both ways with Fabric API.
+- Forge uses an `optional()` event channel. Frames arrive on the network thread and are handed to the server thread.
+- NeoForge registers `AuthPayload` as an `optional()` play payload, which it reads without channel negotiation. Its
+  listener's `send` refuses channels the client didn't register, so the backend's HELLO goes straight to the
+  `Connection`.
+- Forge needs `pack.mcmeta` with the target's data pack format (`dataPackFormat` in `forge/build.gradle.kts`);
+  NeoForge and Fabric describe the mod's pack themselves.
+
+## CI
+
+`.github/workflows/ci.yml` follows Moonbase's workflow. `.github/scripts/release_matrix.py` turns
+`gradle/mod-targets.json` into a matrix: one job for `:common :velocity` (which also lints and type-checks the
+website) and one per mod target. Each runs `check releaseArtifacts`; the jars are then collected into one
+`CrackAuth` artifact. A push to `main` that changes `projectVersion` in `gradle.properties` creates a GitHub release
+`v<version>` with the tested jars and a changelog of commits since the previous tag (versions with a `-` suffix are
+prereleases). There is no Modrinth publishing.
 
 ## Security model
 

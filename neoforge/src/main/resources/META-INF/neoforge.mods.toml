@@ -1,0 +1,27 @@
+modLoader = "javafml"
+loaderVersion = "[10,)"
+license = "MIT"
+
+[[mods]]
+modId = "crackauth"
+version = "${version}"
+displayName = "CrackAuth"
+description = "Keeps players who skipped Mojang authentication frozen until CrackAuth on Velocity says they logged in"
+authors = "tkkr"
+
+[[dependencies.crackauth]]
+modId = "neoforge"
+type = "required"
+versionRange = "${minecraftVersionRange}"
+ordering = "NONE"
+side = "SERVER"
+
+[[dependencies.crackauth]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraftVersionRange}"
+ordering = "NONE"
+side = "SERVER"
+
+[[mixins]]
+config = "crackauth.mixins.json"

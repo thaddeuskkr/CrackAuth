@@ -1,7 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8",
-  "package": "dev.tkkr.crackauth.fabric.mixin",
+  "package": "dev.tkkr.crackauth.minecraft.mixin",
   "mixins": [
     "LockedConnectionMixin",
     "LockedDamageMixin"

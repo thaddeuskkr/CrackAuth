@@ -5,6 +5,7 @@
   "name": "CrackAuth",
   "description": "Keeps players who skipped Mojang authentication frozen until CrackAuth on Velocity says they logged in",
   "authors": ["tkkr"],
+  "license": "MIT",
   "environment": "server",
   "mixins": [
     { "config": "crackauth.mixins.json", "environment": "server" }

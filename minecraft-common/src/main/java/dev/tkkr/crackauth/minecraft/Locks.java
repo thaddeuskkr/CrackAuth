@@ -1,4 +1,4 @@
-package dev.tkkr.crackauth.fabric;
+package dev.tkkr.crackauth.minecraft;
 
 import java.util.Map;
 import java.util.UUID;
