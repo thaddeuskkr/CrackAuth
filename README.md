@@ -20,6 +20,18 @@ The backend needs one mod, for its loader and Minecraft version:
 
 Each jar also runs on its version's patch releases (`CrackAuth-Forge-26.3` runs on 26.3.x). Every part needs Java 25.
 
+Jars are on the [releases page](https://github.com/thaddeuskkr/CrackAuth/releases). Each release also has every jar
+without the version in its name, so these links always give the latest release (prereleases excluded):
+
+```
+https://github.com/thaddeuskkr/CrackAuth/releases/latest/download/CrackAuth-Velocity.jar
+https://github.com/thaddeuskkr/CrackAuth/releases/latest/download/CrackAuth-<loader>-<minecraft>.jar
+```
+
+For example `CrackAuth-Fabric-26.4.jar` or `CrackAuth-NeoForge-26.3.jar`. With the `itzg/minecraft-server` and
+`itzg/mc-proxy` Docker images, put the link in `MODS` or `PLUGINS`: the jar is downloaded again on start whenever a
+newer release exists.
+
 ## How it works
 
 1. **Sign up.** An admin creates an invite link with `/crackauth invite`. The player opens it, picks a name and a

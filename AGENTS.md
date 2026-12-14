@@ -55,7 +55,8 @@ Only the proxy uses `crackauth:auth`; clients never register it, so each loader 
 `gradle/mod-targets.json` into a matrix: one job for `:common :velocity` (which also lints and type-checks the
 website) and one per mod target. Each runs `check releaseArtifacts`; the jars are then collected into one
 `CrackAuth` artifact. A push to `main` that changes `projectVersion` in `gradle.properties` creates a GitHub release
-`v<version>` with the tested jars and a changelog of commits since the previous tag (versions with a `-` suffix are
+`v<version>` with the tested jars, unversioned copies of them (`CrackAuth-Fabric-26.4.jar`, so
+`releases/latest/download/<name>` links stay stable; the README lists them) and a changelog of commits since the previous tag (versions with a `-` suffix are
 prereleases). There is no Modrinth publishing.
 
 ## Security model

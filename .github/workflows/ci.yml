@@ -196,11 +196,22 @@ jobs:
             echo "GitHub release $RELEASE_TAG already exists."
             exit 0
           fi
+          # Unversioned copies keep releases/latest/download/<name> stable across releases.
+          version="${RELEASE_TAG#v}"
+          mkdir -p build/latest
+          for jar in build/releases/CrackAuth-*.jar; do
+            name=$(basename "$jar")
+            if [[ "$name" != *"-$version.jar" ]]; then
+              echo "$name doesn't end in -$version.jar." >&2
+              exit 1
+            fi
+            cp "$jar" "build/latest/${name%"-$version.jar"}.jar"
+          done
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" build/releases/CrackAuth-*.jar "${args[@]}" \
+          gh release create "$RELEASE_TAG" build/releases/CrackAuth-*.jar build/latest/CrackAuth-*.jar "${args[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "CrackAuth $RELEASE_TAG" \
