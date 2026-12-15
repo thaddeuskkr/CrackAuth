@@ -57,6 +57,8 @@ class ConfigFilesTest {
         // The bundled example hostname is never added to the administrator's own.
         assertFalse(config.contains("cracked.example.net:"), config);
         assertTrue(config.contains("servers:\n  - survival"), config);
+        assertTrue(config.contains("only servers where there is nothing to do but wait."), config);
+        assertTrue(config.contains("limbo-servers: []"), config);
         assertTrue(config.contains("  # kept\n  max-attempts: 5"), config);
         // A new key arrives with its comment.
         assertTrue(config.contains("# Seconds a player has to log in before they're disconnected.\n"

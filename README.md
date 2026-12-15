@@ -88,6 +88,8 @@ same name.
      and use them only for cracked access.
 
      A `config.yml` from an earlier version, with `hostnames` and one `server`, is converted to these on start.
+   - `limbo-servers` (optional): limbo servers such as [PicoLimbo](https://github.com/Quozul/PicoLimbo) where cracked
+     players wait when none of `servers` can take them. See [Limbo servers](#limbo-servers).
    - `database`: a MariaDB or MySQL database. Put the password in the `CRACKAUTH_DB_PASSWORD` environment variable.
    - `web.public-url`: the website's HTTPS address.
 5. Create a shared secret, e.g. `openssl rand -base64 48`, and give it to the proxy with the `CRACKAUTH_SECRET`
@@ -138,6 +140,25 @@ The website and the game must see the same client address:
 - **Cloudflare:** with a Cloudflare Tunnel, set `web.client-address-header: CF-Connecting-IP`. If Cloudflare proxies
   the site directly, also add [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) to `web.trusted-proxies`. A
   "DNS only" record avoids the issue entirely.
+
+## Limbo servers
+
+A limbo server can't run the CrackAuth mod, so it can't be in `servers`. List it under `limbo-servers` instead:
+
+```yaml
+limbo-servers:
+  - limbo
+```
+
+Cracked players then go to limbo when they're kicked and no other server in their list will take them, or when every
+one is down as they join. Players who haven't logged in yet can still log in from limbo, but can't leave it until
+they do. List only servers where there is nothing to do, like PicoLimbo.
+
+[VelocityLimboHandler](https://modrinth.com/plugin/velocity-limbo-handler) works with this: set its `limbo-name` to
+the same server and turn on `failover-on-unexpected-server-disconnect` in `velocity.toml`. When a cracked server
+restarts, its players wait in limbo and are sent back once it's up. If VelocityLimboHandler tries to send a cracked
+player to a server outside `servers`, such as its `direct-connect-server`, CrackAuth sends them to the first server
+for their hostname instead.
 
 ## Invite links
 

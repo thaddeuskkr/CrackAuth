@@ -224,9 +224,10 @@ public final class CrackAuthPlugin {
         return notes;
     }
 
-    /** The servers in config.yml that velocity.toml doesn't have. */
+    /** The servers and limbo servers in config.yml that velocity.toml doesn't have. */
     private List<String> missingServers(Settings settings) {
-        return settings.servers().stream().filter(name -> proxy.getServer(name).isEmpty()).toList();
+        return java.util.stream.Stream.concat(settings.servers().stream(), settings.limboServers().stream())
+                .filter(name -> proxy.getServer(name).isEmpty()).toList();
     }
 
     private void migrate(boolean first) {
@@ -410,7 +411,10 @@ public final class CrackAuthPlugin {
 
     /** Marks a player logged in: tells the backend and LuckPerms. */
     public void authenticated(Player player) {
-        if (bridge != null && !bridge.sendAuthenticated(player)) {
+        // A limbo server has no mod to tell; the next server asks when they arrive.
+        boolean modded = player.getCurrentServer()
+                .map(server -> settings.crackedServer(server.getServerInfo().getName())).orElse(false);
+        if (bridge != null && modded && !bridge.sendAuthenticated(player)) {
             logger.warn("Couldn't tell the backend that {} logged in; they stay frozen until they reconnect",
                     player.getUsername());
         }

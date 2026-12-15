@@ -22,6 +22,7 @@ class SettingsAndMessagesTest {
         assertEquals(java.util.Set.of("cracked.example.net"), settings.hostnames());
         assertEquals(List.of("cracked"), settings.servers());
         assertEquals(List.of("cracked"), settings.serverOrder("cracked.example.net"));
+        assertEquals(List.of(), settings.limboServers());
         assertFalse(settings.authenticateUnregistered());
         // Browser approval alone: join, click the link, approve.
         assertFalse(settings.join().requireWebGrant());
@@ -66,6 +67,33 @@ class SettingsAndMessagesTest {
         assertTrue(settings.crackedServer("survival"));
         assertTrue(settings.crackedServer("CREATIVE"));
         assertFalse(settings.crackedServer("premium"));
+    }
+
+    @Test
+    void limboServersComeLast() {
+        Settings settings = TestSupport.settings(config -> {
+            config.put("servers", List.of("lobby", "survival"));
+            config.put("limbo-servers", List.of("Limbo", "backup-limbo"));
+            config.put("forced-hosts", Map.of("cracked.example.net", List.of("survival")));
+        });
+
+        assertEquals(List.of("survival", "lobby"), settings.serverOrder("cracked.example.net"));
+        assertEquals(List.of("survival", "lobby", "Limbo", "backup-limbo"), settings.fallbackOrder("cracked.example.net"));
+        assertTrue(settings.limboServer("limbo"));
+        assertFalse(settings.limboServer("lobby"));
+        // A limbo server has no mod, so it's never one of the servers.
+        assertFalse(settings.crackedServer("limbo"));
+
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("limbo-servers", List.of("Cracked"))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("limbo-servers", List.of("limbo", "LIMBO"))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("limbo-servers", List.of(""))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config -> {
+            config.put("limbo-servers", List.of("limbo"));
+            config.put("forced-hosts", Map.of("cracked.example.net", List.of("limbo")));
+        }));
     }
 
     @Test

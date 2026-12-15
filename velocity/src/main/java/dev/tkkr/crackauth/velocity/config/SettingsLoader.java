@@ -44,6 +44,21 @@ public final class SettingsLoader {
         if (servers.isEmpty()) {
             throw new IllegalArgumentException("servers must name at least one server from velocity.toml");
         }
+        List<String> limboServers = new ArrayList<>();
+        for (String entry : config.strings("limbo-servers")) {
+            String server = entry.strip();
+            if (server.isEmpty()) {
+                throw new IllegalArgumentException("limbo-servers cannot contain blank entries");
+            }
+            if (servers.stream().anyMatch(server::equalsIgnoreCase)) {
+                throw new IllegalArgumentException(server + " can't be in both servers and limbo-servers: a limbo "
+                        + "server doesn't run the CrackAuth mod");
+            }
+            if (limboServers.stream().anyMatch(server::equalsIgnoreCase)) {
+                throw new IllegalArgumentException("limbo-servers lists " + server + " twice");
+            }
+            limboServers.add(server);
+        }
         Map<String, List<String>> forcedHosts = new LinkedHashMap<>();
         Section forced = config.section("forced-hosts");
         for (String key : forced.values().keySet()) {
@@ -58,7 +73,9 @@ public final class SettingsLoader {
             for (String entry : forced.strings(key)) {
                 String server = servers.stream().filter(entry.strip()::equalsIgnoreCase).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("forced-hosts." + key + " lists "
-                                + entry.strip() + ", which isn't in servers"));
+                                + entry.strip() + ", which isn't in servers"
+                                + (limboServers.stream().anyMatch(entry.strip()::equalsIgnoreCase)
+                                ? " (forced-hosts can't name a limbo server)" : "")));
                 if (!targets.contains(server)) {
                     targets.add(server);
                 }
@@ -199,6 +216,7 @@ public final class SettingsLoader {
                 hashingSection.integer("parallelism", 1, 1, 16));
 
         return new Settings(java.util.Collections.unmodifiableMap(forcedHosts), List.copyOf(servers),
+                List.copyOf(limboServers),
                 unregistered.equals("authenticate"), renames, database, join, web, policy, hashing);
     }
 

@@ -73,15 +73,18 @@ These are invariants; don't weaken them.
 - The proxy unfreezes a player by sending the backend an `AuthFrame`: HMAC-SHA256 with the shared secret, expires
   after 30 seconds, single use (`NonceCache`). The proxy drops any client message on the frame channel. A missing or
   wrong secret means nobody is unfrozen. The backend still requires modern forwarding.
-- Cracked players only ever reach the servers in `servers` (`ProxyListener`): the initial server comes from their
-  hostname's `forced-hosts` entry, switches elsewhere are denied, and a kick falls back through the hostname's
-  servers and then `servers`, skipping any that kicked them in the last minute, never to another server. Every listed
-  server must run the mod, since the proxy alone can't freeze a player; the proxy answers a backend's HELLO only for
-  listed servers.
+- Cracked players only ever reach the servers in `servers` and `limbo-servers` (`ProxyListener`): the initial server
+  comes from their hostname's `forced-hosts` entry, switches elsewhere are denied, and a kick falls back through the
+  hostname's servers, then `servers`, then `limbo-servers`, skipping any that kicked them in the last minute, never
+  to another server. Every server in `servers` must run the mod, since the proxy alone can't freeze a player; the
+  proxy answers a backend's HELLO and sends frames only to those. Limbo servers have no mod: they are only for
+  waiting (PicoLimbo).
+- VelocityLimboHandler: a redirect to a limbo server that another plugin set on a kick from a server is kept, and a
+  switch out of limbo to a server outside the lists is turned into one to the hostname's first server.
 - Until logged in:
   - Proxy: blocks chat, every command except `/login` (others are hidden from the client), server switches (a locked
-    player stays on the server they joined; a kick from it disconnects them), and plugin messages other than the
-    client's brand and channel registration.
+    player stays on the server they joined; a kick from it sends them to limbo, or disconnects them without one), and
+    plugin messages other than the client's brand and channel registration.
   - Backend (`LockedPackets`, `LockedConnectionMixin`): drops every serverbound packet except an allowlist that keeps
     the connection alive (keep-alives, teleport confirmations, chunk acknowledgements, client settings, resource-pack
     answers, closing a screen, leaving the death screen). Anything else, including packets a future Minecraft

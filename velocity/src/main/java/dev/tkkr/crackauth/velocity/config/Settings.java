@@ -12,6 +12,8 @@ public record Settings(
         Map<String, List<String>> forcedHosts,
         /** The servers cracked players may play on, as named in velocity.toml, in the order configured. */
         List<String> servers,
+        /** Servers without the mod, such as PicoLimbo, where cracked players may only wait. */
+        List<String> limboServers,
         boolean authenticateUnregistered,
         Renames renames,
         Database database,
@@ -105,6 +107,18 @@ public record Settings(
     /** Whether cracked players may play on the server with this name from velocity.toml. */
     public boolean crackedServer(String name) {
         return servers.stream().anyMatch(server -> server.equalsIgnoreCase(name));
+    }
+
+    /** Whether the server with this name from velocity.toml is one of the limbo servers. */
+    public boolean limboServer(String name) {
+        return limboServers.stream().anyMatch(server -> server.equalsIgnoreCase(name));
+    }
+
+    /** {@link #serverOrder}, then the limbo servers: everywhere a player is sent when they join or are kicked. */
+    public List<String> fallbackOrder(String host) {
+        List<String> order = new ArrayList<>(serverOrder(host));
+        order.addAll(limboServers);
+        return List.copyOf(order);
     }
 
     /**

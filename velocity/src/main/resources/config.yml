@@ -22,6 +22,13 @@ forced-hosts:
 servers:
   - cracked
 
+# Limbo servers from velocity.toml's [servers], such as PicoLimbo, where cracked players wait when none of `servers`
+# can take them: after a kick, or when every server is down as they join. They don't run the CrackAuth mod, so list
+# only servers where there is nothing to do but wait. Players who haven't logged in stay in limbo until they do.
+# With VelocityLimboHandler, its kicks to limbo are kept, and when it sends a player back to a server that isn't in
+# `servers`, CrackAuth sends them to their hostname's first server instead.
+limbo-servers: []
+
 # What to do when a name that isn't registered connects through a cracked hostname.
 #   deny: refuse it and tell the player accounts come from invite links. Names that belong to a Minecraft
 #         account still go to Mojang authentication, so premium players who use this hostname get in.

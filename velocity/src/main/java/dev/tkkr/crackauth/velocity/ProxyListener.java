@@ -82,7 +82,7 @@ final class ProxyListener {
             event.setResult(PreLoginEvent.PreLoginComponentResult.denied(plugin.messages().render("disconnect.not-configured")));
             return done();
         }
-        if (settings.serverOrder(host).stream().noneMatch(name -> plugin.proxy().getServer(name).isPresent())) {
+        if (settings.fallbackOrder(host).stream().noneMatch(name -> plugin.proxy().getServer(name).isPresent())) {
             event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
                     plugin.messages().render("disconnect.server-unavailable")));
             return done();
@@ -230,7 +230,7 @@ final class ProxyListener {
         if (!plugin.cracked(player)) {
             return;
         }
-        Optional<RegisteredServer> server = nextServer(player, null);
+        Optional<RegisteredServer> server = nextServer(player, null, plugin.settings().fallbackOrder(host(player)));
         if (server.isPresent()) {
             event.setInitialServer(server.get());
         } else {
@@ -244,18 +244,31 @@ final class ProxyListener {
         if (!plugin.cracked(player) || !event.getResult().isAllowed()) {
             return;
         }
-        boolean allowed = event.getResult().getServer()
-                .map(server -> plugin.settings().crackedServer(server.getServerInfo().getName()))
-                .orElse(false);
+        Settings settings = plugin.settings();
+        boolean inLimbo = player.getCurrentServer()
+                .map(current -> settings.limboServer(current.getServerInfo().getName())).orElse(false);
+        Optional<RegisteredServer> target = event.getResult().getServer();
+        boolean allowed = target.map(server -> settings.crackedServer(server.getServerInfo().getName())
+                || settings.limboServer(server.getServerInfo().getName())).orElse(false);
+        if (!allowed && inLimbo) {
+            // Something bringing them back from limbo, such as VelocityLimboHandler, that doesn't know where cracked
+            // players play: they go to their own server instead.
+            target = firstServer(settings.serverOrder(host(player)));
+            allowed = target.isPresent();
+            target.ifPresent(server -> event.setResult(ServerPreConnectEvent.ServerResult.allowed(server)));
+        }
         if (!allowed) {
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
-            if (player.getCurrentServer().isPresent()) {
+            if (player.getCurrentServer().isPresent() && !inLimbo) {
                 player.sendMessage(plugin.messages().reply("login.server-denied"));
             }
         } else if (plugin.locked(player) && player.getCurrentServer().isPresent()) {
-            // Until they log in, players stay on the server they joined.
+            // Until they log in, players stay on the server they joined, or in limbo if they were sent there. In
+            // limbo they already saw the login prompt, and whatever retries the switch would repeat the message.
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
-            loginRequired(player);
+            if (!inLimbo) {
+                loginRequired(player);
+            }
         }
     }
 
@@ -265,20 +278,29 @@ final class ProxyListener {
         if (!plugin.cracked(player)) {
             return;
         }
+        Settings settings = plugin.settings();
         Component reason = event.getServerKickReason().orElse(Component.empty());
         String from = event.getServer().getServerInfo().getName();
-        if (event.kickedDuringServerConnect() && player.getCurrentServer().isPresent()) {
+        boolean onServer = player.getCurrentServer().isPresent();
+        if (event.kickedDuringServerConnect() && onServer) {
             // A switch that failed: they stay where they are.
             event.setResult(KickedFromServerEvent.Notify.create(plugin.messages().reply("login.server-failed",
                     Map.of("server", from), Map.of("reason", reason))));
             return;
         }
-        // A player who hasn't logged in can't switch, so one kicked from the server they're on has to join again.
-        // One whose first connection failed has no server yet and goes on to the next.
-        Optional<RegisteredServer> next = plugin.locked(player) && player.getCurrentServer().isPresent()
-                ? Optional.empty() : nextServer(player, from);
+        if (onServer && event.getResult() instanceof KickedFromServerEvent.RedirectPlayer redirect
+                && settings.limboServer(redirect.getServer().getServerInfo().getName())
+                && !settings.limboServer(from)) {
+            // Another plugin, such as VelocityLimboHandler, sent them to limbo and will bring them back.
+            return;
+        }
+        // A player who hasn't logged in can't switch, so one kicked from the server they're on can only wait in
+        // limbo, or has to join again. One whose first connection failed has no server yet and goes on to the next.
+        List<String> candidates = plugin.locked(player) && onServer
+                ? settings.limboServers() : settings.fallbackOrder(host(player));
+        Optional<RegisteredServer> next = nextServer(player, from, candidates);
         if (next.isPresent()) {
-            // Never to a server outside the list: kicked from all of them, they're disconnected.
+            // Never to a server outside the lists: kicked from all of them, they're disconnected.
             event.setResult(KickedFromServerEvent.RedirectPlayer.create(next.get(), plugin.messages().reply(
                     "login.server-moved", Map.of("server", next.get().getServerInfo().getName()),
                     Map.of("reason", reason))));
@@ -289,26 +311,34 @@ final class ProxyListener {
     }
 
     /**
-     * The first server in the player's {@link Settings#serverOrder} that exists in velocity.toml and hasn't kicked
-     * them in the last minute. {@code kickedFrom} names a server that just kicked them, or is null.
+     * The first of {@code candidates} that exists in velocity.toml and hasn't kicked the player in the last minute.
+     * {@code kickedFrom} names a server that just kicked them, or is null.
      */
-    private Optional<RegisteredServer> nextServer(Player player, String kickedFrom) {
+    private Optional<RegisteredServer> nextServer(Player player, String kickedFrom, List<String> candidates) {
         long now = System.currentTimeMillis();
         Map<String, Long> kicks = recentKicks.computeIfAbsent(player.getUniqueId(), id -> new ConcurrentHashMap<>());
         kicks.values().removeIf(at -> now - at > KICK_MEMORY_MILLIS);
         if (kickedFrom != null) {
             kicks.put(kickedFrom.toLowerCase(Locale.ROOT), now);
         }
-        String host = player.getVirtualHost().map(InetSocketAddress::getHostString).orElse(null);
-        for (String name : plugin.settings().serverOrder(host)) {
-            if (!kicks.containsKey(name.toLowerCase(Locale.ROOT))) {
-                Optional<RegisteredServer> server = plugin.proxy().getServer(name);
-                if (server.isPresent()) {
-                    return server;
-                }
+        return firstServer(candidates.stream().filter(name -> !kicks.containsKey(name.toLowerCase(Locale.ROOT)))
+                .toList());
+    }
+
+    /** The first of {@code names} that exists in velocity.toml. */
+    private Optional<RegisteredServer> firstServer(List<String> names) {
+        for (String name : names) {
+            Optional<RegisteredServer> server = plugin.proxy().getServer(name);
+            if (server.isPresent()) {
+                return server;
             }
         }
         return Optional.empty();
+    }
+
+    /** The hostname the player connected through, or null. */
+    private static String host(Player player) {
+        return player.getVirtualHost().map(InetSocketAddress::getHostString).orElse(null);
     }
 
     // Velocity deprecates denying chat because signed messages can't be dropped cleanly. Players who skipped Mojang
