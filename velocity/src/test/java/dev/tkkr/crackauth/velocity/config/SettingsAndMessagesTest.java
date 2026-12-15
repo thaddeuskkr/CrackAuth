@@ -190,6 +190,10 @@ class SettingsAndMessagesTest {
         Messages custom = new Messages(Map.of("prefixes.crackauth", "[A] ", "prefixes.login", ""), "u", "h");
         assertEquals("[A] Deleted x.", plain.serialize(custom.reply("crackauth.deleted", Map.of("name", "x"))));
         assertEquals("Logged in. Welcome, x.", plain.serialize(custom.reply("login.success", Map.of("name", "x"))));
+        // A server that gave no reason for a kick gets one, rather than a blank line.
+        assertEquals("CrackAuth » You were sent to limbo.\nThe server isn't responding.",
+                plain.serialize(messages.reply("login.server-moved", Map.of("server", "limbo"),
+                        Map.of("reason", messages.render("disconnect.unreachable")))));
         // Every old config.yml key still names a message.
         Messages.LEGACY_KEYS.values().forEach(key -> assertTrue(Messages.unknownKeys(Map.of(key, "")).isEmpty(), key));
     }

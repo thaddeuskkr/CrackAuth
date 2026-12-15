@@ -44,6 +44,9 @@ disconnect:
   replaced: '<red>Your account connected again from somewhere else before this connection logged in.</red>'
   # Kicked from a server with no other server to go to. <reason>: why the server disconnected the player.
   kicked: '<red>You were disconnected from the server.</red><newline><reason>'
+  # The <reason> in kicked, login.server-moved and login.server-failed when the server gave none: it couldn't be
+  # reached, or the connection to it was lost.
+  unreachable: '<gray>The server isn''t responding.</gray>'
 
 # Chat messages to cracked players, after prefixes.login.
 login:

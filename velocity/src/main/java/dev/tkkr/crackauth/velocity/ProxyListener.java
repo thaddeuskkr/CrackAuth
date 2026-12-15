@@ -279,7 +279,9 @@ final class ProxyListener {
             return;
         }
         Settings settings = plugin.settings();
-        Component reason = event.getServerKickReason().orElse(Component.empty());
+        // A server that couldn't be reached or dropped the connection gives no reason; say so instead of a blank line.
+        Component reason = event.getServerKickReason()
+                .orElseGet(() -> plugin.messages().render("disconnect.unreachable"));
         String from = event.getServer().getServerInfo().getName();
         boolean onServer = player.getCurrentServer().isPresent();
         if (event.kickedDuringServerConnect() && onServer) {
