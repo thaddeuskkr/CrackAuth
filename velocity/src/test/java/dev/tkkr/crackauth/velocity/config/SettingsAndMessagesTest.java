@@ -20,7 +20,8 @@ class SettingsAndMessagesTest {
         Settings settings = SettingsLoader.parse(TestSupport.bundledConfig(), name -> null);
 
         assertEquals(java.util.Set.of("cracked.example.net"), settings.hostnames());
-        assertEquals("cracked", settings.server());
+        assertEquals(List.of("cracked"), settings.servers());
+        assertEquals(List.of("cracked"), settings.serverOrder("cracked.example.net"));
         assertFalse(settings.authenticateUnregistered());
         // Browser approval alone: join, click the link, approve.
         assertFalse(settings.join().requireWebGrant());
@@ -38,8 +39,61 @@ class SettingsAndMessagesTest {
     @Test
     void theFirstHostnameStaysFirst() {
         List<String> names = List.of("zeta.example.net", "alpha.example.net", "mid.example.net", "beta.example.net");
-        Settings settings = TestSupport.settings(config -> config.put("hostnames", names));
+        Settings settings = TestSupport.settings(config -> {
+            Map<String, Object> hosts = new java.util.LinkedHashMap<>();
+            names.forEach(name -> hosts.put(name, List.of("cracked")));
+            config.put("forced-hosts", hosts);
+        });
         assertEquals(names, List.copyOf(settings.hostnames()));
+    }
+
+    @Test
+    void forcedHostsChooseTheFirstServerAndTheRestFollow() {
+        Settings settings = TestSupport.settings(config -> {
+            config.put("servers", List.of("lobby", "Survival", "creative"));
+            Map<String, Object> hosts = new java.util.LinkedHashMap<>();
+            hosts.put("Cracked.example.net.", List.of("lobby"));
+            hosts.put("survival.example.net", List.of("survival", "creative", "SURVIVAL"));
+            config.put("forced-hosts", hosts);
+        });
+
+        assertEquals(List.of("lobby", "Survival", "creative"), settings.serverOrder("cracked.example.net"));
+        // Names take the spelling from servers, and a repeat is dropped.
+        assertEquals(List.of("Survival", "creative", "lobby"), settings.serverOrder("SURVIVAL.example.net"));
+        assertEquals(List.of("lobby", "Survival", "creative"), settings.serverOrder("gone.example.net"));
+        assertEquals(List.of("lobby", "Survival", "creative"), settings.serverOrder(null));
+        assertTrue(settings.crackedHost("cracked.example.net"));
+        assertTrue(settings.crackedServer("survival"));
+        assertTrue(settings.crackedServer("CREATIVE"));
+        assertFalse(settings.crackedServer("premium"));
+    }
+
+    @Test
+    void refusesServersAndForcedHostsThatDontAddUp() {
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("servers", List.of())));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("servers", List.of("cracked", "Cracked"))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("servers", List.of("cracked", " "))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", Map.of())));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", Map.of("cracked.example.net", List.of()))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", Map.of("cracked.example.net", List.of("premium")))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", Map.of("cracked.example.net", "cracked"))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", Map.of("a.example.net", List.of("cracked"),
+                        "A.example.net.", List.of("cracked")))));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("forced-hosts", List.of("cracked.example.net"))));
+        // The keys these replaced.
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("server", "cracked")));
+        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
+                config.put("hostnames", List.of("cracked.example.net"))));
     }
 
     @Test
@@ -77,7 +131,6 @@ class SettingsAndMessagesTest {
         }));
         assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
                 section(config, "password-policy").put("max-length", 300)));
-        assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config -> config.put("hostnames", List.of())));
         assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->
                 section(config, "web").put("trusted-proxies", List.of("proxy.example.com"))));
         assertThrows(IllegalArgumentException.class, () -> TestSupport.settings(config ->

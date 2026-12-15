@@ -1,16 +1,16 @@
 # CrackAuth
 
-CrackAuth lets invited players who have no Minecraft account join **one** server behind a Velocity proxy. Players with
-Minecraft accounts aren't affected.
+CrackAuth lets invited players who have no Minecraft account join the servers you choose behind a Velocity proxy.
+Players with Minecraft accounts aren't affected.
 
 | Part | Jar | Where it goes |
 |---|---|---|
 | Velocity plugin | `CrackAuth-Velocity-<version>.jar` | the proxy's `plugins/` |
-| Fabric mod | `CrackAuth-Fabric-<minecraft>-<version>.jar` | the cracked backend's `mods/`, with Fabric API |
-| Forge mod | `CrackAuth-Forge-<minecraft>-<version>.jar` | the cracked backend's `mods/` |
-| NeoForge mod | `CrackAuth-NeoForge-<minecraft>-<version>.jar` | the cracked backend's `mods/` |
+| Fabric mod | `CrackAuth-Fabric-<minecraft>-<version>.jar` | each cracked server's `mods/`, with Fabric API |
+| Forge mod | `CrackAuth-Forge-<minecraft>-<version>.jar` | each cracked server's `mods/` |
+| NeoForge mod | `CrackAuth-NeoForge-<minecraft>-<version>.jar` | each cracked server's `mods/` |
 
-The backend needs one mod, for its loader and Minecraft version:
+Each cracked server needs one mod, for its loader and Minecraft version:
 
 | Loader | Minecraft |
 |---|---|
@@ -42,14 +42,14 @@ newer release exists.
    approve the connection on the website, where their browser usually stays signed in, so it's one click.
    - Add `password` to `login-methods` to also allow `/login <password>` in game.
    - With `remember-login` set (such as `7d`), joins from the same network skip this step for that long.
-4. **Play.** The player is unfrozen and stays on the cracked server; they can't switch to other servers.
+4. **Play.** The player is unfrozen. They can switch between the cracked `servers`, but never to any other server.
 
 For more protection, `join.require-web-grant: true` makes players also click **Authorize a join** on the website
 before each join. Any other connection under their name is then refused before it reaches the server.
 
 ## Premium players are safe
 
-- Only connections through your cracked `hostnames` are affected.
+- Only connections through your cracked hostnames (`forced-hosts`) are affected.
 - Names that belong to a Minecraft account, or that any premium player has joined with, always go to Mojang. They
   can't be registered, and a cracked player can't log in with one. If Mojang can't be reached, CrackAuth refuses
   rather than lets in.
@@ -68,11 +68,26 @@ same name.
 
 1. Put `CrackAuth-Velocity-<version>.jar` in `plugins/`. LuckPerms and Moonbase are optional.
 2. Keep `online-mode = true` and `player-info-forwarding-mode = "MODERN"` in `velocity.toml`.
-3. Add the cracked server to `[servers]`, but leave it out of `try` so premium players don't land there.
+3. Add the cracked servers to `[servers]`. Leave any that only cracked players use out of `try`, so premium players
+   don't land there.
 4. Start the proxy once to create `plugins/crackauth/config.yml`, then edit it (every key is documented in the file):
-   - `hostnames`: the hostnames cracked players connect with. Point them at the proxy in DNS, and use them only for
-     cracked access.
-   - `server`: the cracked server's name from `[servers]`.
+   - `servers`: the servers from `[servers]` cracked players may play on, such as a lobby and a survival server.
+     Once logged in, they can switch between these freely.
+   - `forced-hosts`: the hostnames cracked players connect with, each with the servers it sends them to, like
+     Velocity's `[forced-hosts]`:
+     ```yaml
+     forced-hosts:
+       cracked.example.net: [lobby]
+       survival.example.net: [survival, lobby]
+     servers:
+       - lobby
+       - survival
+     ```
+     Players start on a hostname's first server. If they can't connect or are kicked, they go to the next one, then
+     to the rest of `servers`; they're disconnected only when none is left. Point the hostnames at the proxy in DNS,
+     and use them only for cracked access.
+
+     A `config.yml` from an earlier version, with `hostnames` and one `server`, is converted to these on start.
    - `database`: a MariaDB or MySQL database. Put the password in the `CRACKAUTH_DB_PASSWORD` environment variable.
    - `web.public-url`: the website's HTTPS address.
 5. Create a shared secret, e.g. `openssl rand -base64 48`, and give it to the proxy with the `CRACKAUTH_SECRET`
@@ -80,7 +95,10 @@ same name.
    every cracked login is refused.
 6. Restart the proxy.
 
-### 2. The cracked backend (Fabric, Forge or NeoForge)
+### 2. The cracked servers (Fabric, Forge or NeoForge)
+
+Do this on **every** server in `servers`. The mod is what keeps a player who hasn't logged in yet from moving or
+doing anything; without it, a server can't be listed.
 
 1. Put the CrackAuth jar for your loader and Minecraft version in `mods/` (on Fabric, with Fabric API), alongside your
    modern forwarding mod, such as Proxy Compatible Forge on Forge.
@@ -88,7 +106,8 @@ same name.
    (`/crackauth info <name>` shows them).
 3. Give it the **same** secret: `CRACKAUTH_SECRET`, `CRACKAUTH_SECRET_FILE`, or `config/crackauth-secret.txt`.
 
-Install the mod only on the cracked server. On any other offline-mode server it would freeze everyone.
+Install the mod only on servers in `servers`. It freezes every player with an offline-mode UUID until the proxy
+unfreezes them, so on a server reached any other way it would freeze everyone without a Minecraft account.
 
 ### 3. The website
 
@@ -183,7 +202,7 @@ chat:
 /lp group default permission set moonbase.channel.global.receive false crackauth:offline=true
 ```
 
-To stop other players teleporting to the cracked server with Moonbase, add it to
+To stop other players teleporting to servers only cracked players use with Moonbase, add them to
 `utilities.teleport.cross-server.no-incoming` and `no-outgoing` in Moonbase's Velocity `config.yml`.
 
 ## Commands

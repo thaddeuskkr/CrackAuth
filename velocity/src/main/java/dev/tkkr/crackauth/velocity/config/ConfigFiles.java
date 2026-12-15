@@ -1,6 +1,13 @@
 package dev.tkkr.crackauth.velocity.config;
 
 import dev.tkkr.crackauth.velocity.Messages;
+import org.yaml.snakeyaml.DumperOptions;
+import org.yaml.snakeyaml.nodes.MappingNode;
+import org.yaml.snakeyaml.nodes.Node;
+import org.yaml.snakeyaml.nodes.NodeTuple;
+import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
+import org.yaml.snakeyaml.nodes.Tag;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -8,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -25,7 +33,9 @@ public final class ConfigFiles {
 
     public static Loaded load(Path directory, Function<String, String> environment) throws IOException {
         List<String> notes = new ArrayList<>();
-        YamlFile config = YamlFile.open(directory, "config.yml");
+        // forced-hosts holds the administrator's hostnames: its bundled entry must never be added to their list.
+        YamlFile config = YamlFile.open(directory, "config.yml", Set.of("forced-hosts"),
+                file -> migrateServers(file, notes));
         Map<String, Object> values = config.values();
         Object legacy = values.remove("messages");
         Settings settings = SettingsLoader.parse(values, environment);
@@ -68,5 +78,39 @@ public final class ConfigFiles {
         messagesFile.save();
         config.save();
         return new Loaded(settings, Map.copyOf(messages), List.copyOf(notes));
+    }
+
+    /**
+     * Earlier versions had a list of {@code hostnames} and one {@code server}. They become {@code servers}, holding
+     * that server, and {@code forced-hosts}, sending each hostname to it.
+     */
+    private static void migrateServers(YamlFile config, List<String> notes) throws IOException {
+        Node hostnames = config.get("hostnames");
+        Node server = config.get("server");
+        // Earlier versions filled in server: cracked when it was missing.
+        String legacy = server instanceof ScalarNode scalar ? scalar.getValue() : "cracked";
+        List<String> moved = new ArrayList<>();
+        if (server instanceof ScalarNode && config.get("servers") == null) {
+            config.replace("server", "servers",
+                    new SequenceNode(Tag.SEQ, List.of(scalar(legacy)), DumperOptions.FlowStyle.BLOCK));
+            moved.add("server to servers");
+        }
+        if (hostnames instanceof SequenceNode list && config.get("forced-hosts") == null
+                && list.getValue().stream().allMatch(ScalarNode.class::isInstance)) {
+            List<NodeTuple> hosts = new ArrayList<>();
+            for (Node host : list.getValue()) {
+                hosts.add(new NodeTuple(scalar(((ScalarNode) host).getValue()),
+                        new SequenceNode(Tag.SEQ, List.of(scalar(legacy)), DumperOptions.FlowStyle.FLOW)));
+            }
+            config.replace("hostnames", "forced-hosts", new MappingNode(Tag.MAP, hosts, DumperOptions.FlowStyle.BLOCK));
+            moved.add("hostnames to forced-hosts");
+        }
+        if (!moved.isEmpty()) {
+            notes.add("moved " + String.join(" and ", moved) + " in config.yml");
+        }
+    }
+
+    private static ScalarNode scalar(String value) {
+        return new ScalarNode(Tag.STR, value, null, null, DumperOptions.ScalarStyle.PLAIN);
     }
 }

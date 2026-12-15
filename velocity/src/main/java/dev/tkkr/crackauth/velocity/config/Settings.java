@@ -1,13 +1,17 @@
 package dev.tkkr.crackauth.velocity.config;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** CrackAuth's validated configuration. */
 public record Settings(
-        Set<String> hostnames,
-        String server,
+        /** The cracked hostnames, normalized and in the order configured, each with the servers it sends players to. */
+        Map<String, List<String>> forcedHosts,
+        /** The servers cracked players may play on, as named in velocity.toml, in the order configured. */
+        List<String> servers,
         boolean authenticateUnregistered,
         Renames renames,
         Database database,
@@ -88,8 +92,33 @@ public record Settings(
     public record Hashing(int memoryKib, int iterations, int parallelism) {
     }
 
+    /** The cracked hostnames, in the order configured. */
+    public Set<String> hostnames() {
+        return forcedHosts.keySet();
+    }
+
     /** Whether {@code host}, as Velocity reports the virtual host, is one of the cracked hostnames. */
     public boolean crackedHost(String host) {
-        return host != null && hostnames.contains(SettingsLoader.normalizeHost(host));
+        return host != null && forcedHosts.containsKey(SettingsLoader.normalizeHost(host));
+    }
+
+    /** Whether cracked players may play on the server with this name from velocity.toml. */
+    public boolean crackedServer(String name) {
+        return servers.stream().anyMatch(server -> server.equalsIgnoreCase(name));
+    }
+
+    /**
+     * The servers a cracked player who connected through {@code host} is sent to, in the order to try them: the
+     * hostname's forced-hosts entry, then the rest of {@code servers}. An unknown hostname gets {@code servers}.
+     */
+    public List<String> serverOrder(String host) {
+        List<String> order = new ArrayList<>(host == null ? List.of()
+                : forcedHosts.getOrDefault(SettingsLoader.normalizeHost(host), List.of()));
+        for (String server : servers) {
+            if (!order.contains(server)) {
+                order.add(server);
+            }
+        }
+        return List.copyOf(order);
     }
 }

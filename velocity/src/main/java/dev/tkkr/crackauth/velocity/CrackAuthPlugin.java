@@ -105,13 +105,11 @@ public final class CrackAuthPlugin {
         loaded.notes().forEach(note -> logger.warn("CrackAuth {}", note));
         if (!proxy.getConfiguration().isOnlineMode()) {
             logger.warn("velocity.toml has online-mode = false, so every player already skips Mojang authentication. "
-                    + "CrackAuth is meant for online-mode = true; it still confines offline players to '{}'.",
-                    settings.server());
+                    + "CrackAuth is meant for online-mode = true; it still confines offline players to {}.",
+                    settings.servers());
         }
-        if (proxy.getServer(settings.server()).isEmpty()) {
-            logger.warn("CrackAuth's server '{}' isn't in velocity.toml's [servers]; cracked logins are refused "
-                    + "until it is.", settings.server());
-        }
+        missingServers(settings).forEach(name -> logger.warn("CrackAuth's server '{}' isn't in velocity.toml's "
+                + "[servers]; cracked players can't be sent there until it is.", name));
 
         sessions = new Sessions();
         database = Executors.newFixedThreadPool(settings.database().poolSize(), threads("CrackAuth database"));
@@ -165,8 +163,8 @@ public final class CrackAuthPlugin {
             }
         }
         ready = bridge != null;
-        logger.info("CrackAuth {} enabled for {} on server '{}'", BuildInfo.VERSION, settings.hostnames(),
-                settings.server());
+        logger.info("CrackAuth {} enabled for {} on servers {}", BuildInfo.VERSION, settings.hostnames(),
+                settings.servers());
     }
 
     @Subscribe
@@ -192,7 +190,7 @@ public final class CrackAuthPlugin {
     }
 
     /**
-     * Re-reads config.yml. Hostnames, the server, join rules and messages change immediately; the database, the
+     * Re-reads config.yml. Hostnames, the servers, join rules and messages change immediately; the database, the
      * website's address and hashing costs need a restart. Returns problems to report, or an empty list.
      */
     public List<String> reload() {
@@ -222,10 +220,13 @@ public final class CrackAuthPlugin {
                 || next.web().port() != previous.web().port()) {
             notes.add("turning the website on or off, or moving it, takes a restart");
         }
-        if (proxy.getServer(next.server()).isEmpty()) {
-            notes.add("server '" + next.server() + "' isn't in velocity.toml");
-        }
+        missingServers(next).forEach(name -> notes.add("server '" + name + "' isn't in velocity.toml"));
         return notes;
+    }
+
+    /** The servers in config.yml that velocity.toml doesn't have. */
+    private List<String> missingServers(Settings settings) {
+        return settings.servers().stream().filter(name -> proxy.getServer(name).isEmpty()).toList();
     }
 
     private void migrate(boolean first) {

@@ -31,7 +31,8 @@ disconnect:
   no-grant: '<red>Authorize this connection first.</red><newline><gray>Sign in at <white><url></white>, choose Authorize a join, then join within <minutes> minutes.</gray>'
   not-configured: '<red>Cracked access isn''t available right now.</red>'
   not-authorized: '<red>You can''t join this way.</red>'
-  server-unavailable: '<red>The cracked server isn''t available right now.</red>'
+  # None of the servers the player could be sent to is in velocity.toml.
+  server-unavailable: '<red>No server is available for you right now.</red>'
   error: '<red>Something went wrong. Try again shortly.</red>'
   denied: '<red>This connection was denied from a browser signed in to your account.</red>'
   too-many: '<red>Too many wrong passwords.</red>'
@@ -41,7 +42,7 @@ disconnect:
   # <name>: the account's new name.
   renamed: '<yellow>Your account is now called <name>.</yellow><newline><gray>Join again with that name. You keep everything you had.</gray>'
   replaced: '<red>Your account connected again from somewhere else before this connection logged in.</red>'
-  # <reason>: why the server disconnected the player.
+  # Kicked from a server with no other server to go to. <reason>: why the server disconnected the player.
   kicked: '<red>You were disconnected from the server.</red><newline><reason>'
 
 # Chat messages to cracked players, after prefixes.login.
@@ -67,8 +68,12 @@ login:
   # Chat or a command while frozen. The prompt is repeated at most every 10 seconds.
   required: '<red>Finish logging in first.</red>'
   error: '<red>Something went wrong. Try again shortly.</red>'
-  # Trying to switch servers.
-  server-denied: '<red>Your account can only play on this server.</red>'
+  # Trying to switch to a server that isn't in config.yml's servers.
+  server-denied: '<red>Your account can''t play on that server.</red>'
+  # Switching servers failed, so the player stays where they are. <server>: the server. <reason>: what it said.
+  server-failed: '<red>Couldn''t connect you to <server>.</red><newline><reason>'
+  # Kicked from a server and sent to the next one. <server>: where they are now. <reason>: why they were kicked.
+  server-moved: '<yellow>You were sent to <server>.</yellow><newline><reason>'
 
 # /crackauth's replies, after prefixes.crackauth. <name> is the account's name wherever it appears.
 crackauth:

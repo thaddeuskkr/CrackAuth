@@ -27,16 +27,17 @@ class ConfigFilesTest {
         assertEquals(bundled("config.yml"), Files.readString(directory.resolve("config.yml")));
         assertEquals(bundled("messages.yml"), Files.readString(directory.resolve("messages.yml")));
         assertTrue(loaded.notes().isEmpty(), loaded.notes().toString());
-        assertEquals("cracked", loaded.settings().server());
+        assertEquals(List.of("cracked"), loaded.settings().servers());
     }
 
     @Test
     void addsMissingKeysAndKeepsWhatWasThere() throws IOException {
         Files.writeString(directory.resolve("config.yml"), """
                 # my comment
-                hostnames:
-                  - play.example.org
-                server: survival
+                forced-hosts:
+                  play.example.org: [survival]
+                servers:
+                  - survival
                 join:
                   # kept
                   max-attempts: 5
@@ -52,8 +53,10 @@ class ConfigFilesTest {
 
         String config = Files.readString(directory.resolve("config.yml"));
         assertTrue(config.contains("# my comment"), config);
-        assertTrue(config.contains("  - play.example.org"), config);
-        assertTrue(config.contains("server: survival"), config);
+        assertTrue(config.contains("  play.example.org: [survival]"), config);
+        // The bundled example hostname is never added to the administrator's own.
+        assertFalse(config.contains("cracked.example.net:"), config);
+        assertTrue(config.contains("servers:\n  - survival"), config);
         assertTrue(config.contains("  # kept\n  max-attempts: 5"), config);
         // A new key arrives with its comment.
         assertTrue(config.contains("# Seconds a player has to log in before they're disconnected.\n"
@@ -61,7 +64,8 @@ class ConfigFilesTest {
         assertTrue(config.contains("remember-login: off"), config);
         assertTrue(config.contains("password-policy:"), config);
         assertEquals(5, loaded.settings().join().maxAttempts());
-        assertEquals("survival", loaded.settings().server());
+        assertEquals(List.of("survival"), loaded.settings().servers());
+        assertEquals(java.util.Set.of("play.example.org"), loaded.settings().hostnames());
 
         String messages = Files.readString(directory.resolve("messages.yml"));
         assertTrue(messages.contains("crackauth: '[CA] '"), messages);
@@ -80,6 +84,57 @@ class ConfigFilesTest {
         assertTrue(again.notes().isEmpty(), again.notes().toString());
         // The result still parses to the same settings.
         assertEquals(loaded.settings(), again.settings());
+    }
+
+    @Test
+    void movesHostnamesAndServerToForcedHostsAndServers() throws IOException {
+        Files.writeString(directory.resolve("config.yml"), """
+                # CrackAuth: lets invited players without a Minecraft account join ONE server on this proxy.
+
+                # Hostnames players type to reach the cracked server.
+                hostnames:
+                  - cracked.example.org
+                  - other.example.org
+
+                # The server from velocity.toml's [servers] that cracked players are sent to and confined to.
+                server: survival
+
+                renames: always
+                """);
+
+        ConfigFiles.Loaded loaded = ConfigFiles.load(directory, name -> null);
+
+        assertEquals(List.of("survival"), loaded.settings().servers());
+        assertEquals(List.of("cracked.example.org", "other.example.org"), List.copyOf(loaded.settings().hostnames()));
+        assertEquals(List.of("survival"), loaded.settings().serverOrder("other.example.org"));
+        assertEquals(Settings.Renames.ALWAYS, loaded.settings().renames());
+        assertTrue(loaded.notes().contains("moved server to servers and hostnames to forced-hosts in config.yml"),
+                loaded.notes().toString());
+        String config = Files.readString(directory.resolve("config.yml"));
+        assertFalse(config.contains("hostnames:"), config);
+        assertFalse(config.contains("server:"), config);
+        assertFalse(config.contains("ONE server"), config);
+        assertFalse(config.contains("cracked.example.net:"), config);
+        // The new keys come with their bundled comments.
+        assertTrue(config.contains("like velocity.toml's\n# [forced-hosts]"), config);
+        assertTrue(config.contains("forced-hosts:\n  cracked.example.org: [survival]\n  other.example.org: [survival]\n"),
+                config);
+        assertTrue(config.contains("must run the CrackAuth mod.\nservers:\n  - survival\n"), config);
+
+        ConfigFiles.Loaded again = ConfigFiles.load(directory, name -> null);
+        assertEquals(config, Files.readString(directory.resolve("config.yml")));
+        assertTrue(again.notes().isEmpty(), again.notes().toString());
+        assertEquals(loaded.settings(), again.settings());
+    }
+
+    @Test
+    void anOldConfigWithoutServerMovesToTheOldDefault() throws IOException {
+        Files.writeString(directory.resolve("config.yml"), "hostnames:\n  - cracked.example.org\n");
+
+        ConfigFiles.Loaded loaded = ConfigFiles.load(directory, name -> null);
+
+        assertEquals(List.of("cracked"), loaded.settings().servers());
+        assertEquals(List.of("cracked.example.org"), List.copyOf(loaded.settings().hostnames()));
     }
 
     @Test

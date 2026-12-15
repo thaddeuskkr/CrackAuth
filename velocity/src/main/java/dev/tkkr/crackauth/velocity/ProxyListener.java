@@ -41,8 +41,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Lets the gate decide which connections skip Mojang authentication, confines those players to one server, and
- * blocks chat and commands until they log in.
+ * Lets the gate decide which connections skip Mojang authentication, confines those players to the cracked servers,
+ * and blocks chat, commands and server switches until they log in.
  *
  * <p>Priorities: Velocity runs higher priorities first. Blocking listeners run first so others see the denial;
  * confinement runs nearly last so no other plugin can redirect a cracked player afterwards. Moonbase's own listeners
@@ -56,6 +56,13 @@ final class ProxyListener {
     private final CrackAuthPlugin plugin;
     /** Premium names already protected since the proxy started, so each login doesn't write to the database. */
     private final Set<String> protectedThisRun = ConcurrentHashMap.newKeySet();
+    /**
+     * How long a server that kicked a cracked player is skipped when choosing where to send them next, so two servers
+     * that keep kicking them can't pass them back and forth.
+     */
+    private static final long KICK_MEMORY_MILLIS = 60_000;
+    /** By player: the servers (lowercase) that kicked them lately, and when. */
+    private final Map<UUID, Map<String, Long>> recentKicks = new ConcurrentHashMap<>();
 
     ProxyListener(CrackAuthPlugin plugin) {
         this.plugin = plugin;
@@ -75,7 +82,7 @@ final class ProxyListener {
             event.setResult(PreLoginEvent.PreLoginComponentResult.denied(plugin.messages().render("disconnect.not-configured")));
             return done();
         }
-        if (plugin.proxy().getServer(settings.server()).isEmpty()) {
+        if (settings.serverOrder(host).stream().noneMatch(name -> plugin.proxy().getServer(name).isPresent())) {
             event.setResult(PreLoginEvent.PreLoginComponentResult.denied(
                     plugin.messages().render("disconnect.server-unavailable")));
             return done();
@@ -214,6 +221,7 @@ final class ProxyListener {
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
         plugin.sessions().end(event.getPlayer().getUniqueId());
+        recentKicks.remove(event.getPlayer().getUniqueId());
     }
 
     @Subscribe(priority = CONFINE)
@@ -222,7 +230,7 @@ final class ProxyListener {
         if (!plugin.cracked(player)) {
             return;
         }
-        Optional<RegisteredServer> server = plugin.proxy().getServer(plugin.settings().server());
+        Optional<RegisteredServer> server = nextServer(player, null);
         if (server.isPresent()) {
             event.setInitialServer(server.get());
         } else {
@@ -237,25 +245,70 @@ final class ProxyListener {
             return;
         }
         boolean allowed = event.getResult().getServer()
-                .map(server -> server.getServerInfo().getName().equalsIgnoreCase(plugin.settings().server()))
+                .map(server -> plugin.settings().crackedServer(server.getServerInfo().getName()))
                 .orElse(false);
         if (!allowed) {
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             if (player.getCurrentServer().isPresent()) {
                 player.sendMessage(plugin.messages().reply("login.server-denied"));
             }
+        } else if (plugin.locked(player) && player.getCurrentServer().isPresent()) {
+            // Until they log in, players stay on the server they joined.
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+            loginRequired(player);
         }
     }
 
     @Subscribe(priority = CONFINE)
     public void onKicked(KickedFromServerEvent event) {
-        if (!plugin.cracked(event.getPlayer())) {
+        Player player = event.getPlayer();
+        if (!plugin.cracked(player)) {
             return;
         }
-        // Never fall back to another server: a cracked player only ever plays on one.
         Component reason = event.getServerKickReason().orElse(Component.empty());
-        event.setResult(KickedFromServerEvent.DisconnectPlayer.create(
-                plugin.messages().render("disconnect.kicked", Map.of(), Map.of("reason", reason))));
+        String from = event.getServer().getServerInfo().getName();
+        if (event.kickedDuringServerConnect() && player.getCurrentServer().isPresent()) {
+            // A switch that failed: they stay where they are.
+            event.setResult(KickedFromServerEvent.Notify.create(plugin.messages().reply("login.server-failed",
+                    Map.of("server", from), Map.of("reason", reason))));
+            return;
+        }
+        // A player who hasn't logged in can't switch, so one kicked from the server they're on has to join again.
+        // One whose first connection failed has no server yet and goes on to the next.
+        Optional<RegisteredServer> next = plugin.locked(player) && player.getCurrentServer().isPresent()
+                ? Optional.empty() : nextServer(player, from);
+        if (next.isPresent()) {
+            // Never to a server outside the list: kicked from all of them, they're disconnected.
+            event.setResult(KickedFromServerEvent.RedirectPlayer.create(next.get(), plugin.messages().reply(
+                    "login.server-moved", Map.of("server", next.get().getServerInfo().getName()),
+                    Map.of("reason", reason))));
+        } else {
+            event.setResult(KickedFromServerEvent.DisconnectPlayer.create(
+                    plugin.messages().render("disconnect.kicked", Map.of(), Map.of("reason", reason))));
+        }
+    }
+
+    /**
+     * The first server in the player's {@link Settings#serverOrder} that exists in velocity.toml and hasn't kicked
+     * them in the last minute. {@code kickedFrom} names a server that just kicked them, or is null.
+     */
+    private Optional<RegisteredServer> nextServer(Player player, String kickedFrom) {
+        long now = System.currentTimeMillis();
+        Map<String, Long> kicks = recentKicks.computeIfAbsent(player.getUniqueId(), id -> new ConcurrentHashMap<>());
+        kicks.values().removeIf(at -> now - at > KICK_MEMORY_MILLIS);
+        if (kickedFrom != null) {
+            kicks.put(kickedFrom.toLowerCase(Locale.ROOT), now);
+        }
+        String host = player.getVirtualHost().map(InetSocketAddress::getHostString).orElse(null);
+        for (String name : plugin.settings().serverOrder(host)) {
+            if (!kicks.containsKey(name.toLowerCase(Locale.ROOT))) {
+                Optional<RegisteredServer> server = plugin.proxy().getServer(name);
+                if (server.isPresent()) {
+                    return server;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     // Velocity deprecates denying chat because signed messages can't be dropped cleanly. Players who skipped Mojang
@@ -322,10 +375,10 @@ final class ProxyListener {
         // Nothing on this channel is ever forwarded: a client must never reach the backend with it.
         event.setResult(PluginMessageEvent.ForwardResult.handled());
         if (event.getSource() instanceof ServerConnection connection) {
-            // The cracked backend asks for a player's state when they join it; answer on the connection that asked.
+            // A cracked backend asks for a player's state when they join it; answer on the connection that asked.
             Player player = connection.getPlayer();
             if (plugin.cracked(player) && !plugin.locked(player)
-                    && connection.getServerInfo().getName().equals(plugin.settings().server())) {
+                    && plugin.settings().crackedServer(connection.getServerInfo().getName())) {
                 plugin.answerBackend(connection);
             }
         } else if (event.getSource() instanceof Player player) {

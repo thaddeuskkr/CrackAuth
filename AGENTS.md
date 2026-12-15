@@ -73,9 +73,15 @@ These are invariants; don't weaken them.
 - The proxy unfreezes a player by sending the backend an `AuthFrame`: HMAC-SHA256 with the shared secret, expires
   after 30 seconds, single use (`NonceCache`). The proxy drops any client message on the frame channel. A missing or
   wrong secret means nobody is unfrozen. The backend still requires modern forwarding.
+- Cracked players only ever reach the servers in `servers` (`ProxyListener`): the initial server comes from their
+  hostname's `forced-hosts` entry, switches elsewhere are denied, and a kick falls back through the hostname's
+  servers and then `servers`, skipping any that kicked them in the last minute, never to another server. Every listed
+  server must run the mod, since the proxy alone can't freeze a player; the proxy answers a backend's HELLO only for
+  listed servers.
 - Until logged in:
-  - Proxy: blocks chat, every command except `/login` (others are hidden from the client), server switches, and
-    plugin messages other than the client's brand and channel registration.
+  - Proxy: blocks chat, every command except `/login` (others are hidden from the client), server switches (a locked
+    player stays on the server they joined; a kick from it disconnects them), and plugin messages other than the
+    client's brand and channel registration.
   - Backend (`LockedPackets`, `LockedConnectionMixin`): drops every serverbound packet except an allowlist that keeps
     the connection alive (keep-alives, teleport confirmations, chunk acknowledgements, client settings, resource-pack
     answers, closing a screen, leaving the death screen). Anything else, including packets a future Minecraft
@@ -117,6 +123,9 @@ contract for admins running their own sign-up site (documented in `README.md`), 
   comments, keeping changed values and the user's comments. A message still equal to a value an earlier version
   shipped (`superseded.yml`) gets the new default, or is removed if unused. A file that doesn't parse is never
   rewritten. When you change a shipped message, add the old value to `superseded.yml`.
+- `forced-hosts` is free-form: `YamlFile` never adds the bundled example hostname to an existing section. Old
+  `hostnames` + `server` are migrated to `forced-hosts` + `servers` before missing keys are added
+  (`ConfigFiles.migrateServers`); `SettingsLoader` refuses the old keys if they are still there.
 - Old versions kept messages under `messages:` in `config.yml`; they are migrated to `messages.yml` under new names
   (`login-wrong` → `login.wrong`, `banned` → `disconnect.banned`, ...).
 - Messages are MiniMessage. Placeholder values are inserted as plain text. Every message can use `<url>` and `<host>`.

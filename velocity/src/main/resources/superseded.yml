@@ -2,6 +2,10 @@
 # still equals one of these was never changed, so it is replaced with the current default, or removed if the key
 # no longer exists. Not for editing.
 messages.yml:
+  disconnect.server-unavailable:
+    - '<red>The cracked server isn''t available right now.</red>'
+  login.server-denied:
+    - '<red>Your account can only play on this server.</red>'
   login.prompt:
     - '<gold>Finish logging in within <seconds> seconds.</gold><newline><gray>Approve this connection in your browser: </gray><link><newline><gray>or enter <code> at <white><url>/approve</white>, or type <white>/login \<password></white>.</gray>'
   login.prompt-password:

@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A YAML file in the data directory, kept in step with its bundled default: keys missing from the file, at any depth,
@@ -37,6 +38,8 @@ public final class YamlFile {
     private final Path path;
     private final Yaml yaml;
     private final MappingNode root;
+    /** The bundled file's top level, for the keys and comments that migrated keys take. */
+    private final MappingNode defaults;
     private final List<String> added = new ArrayList<>();
     private final List<String> upgraded = new ArrayList<>();
     private final List<String> retired = new ArrayList<>();
@@ -45,16 +48,34 @@ public final class YamlFile {
     private boolean changed;
     private boolean edited;
 
-    private YamlFile(Path path, Yaml yaml, MappingNode root, String fresh) {
+    private YamlFile(Path path, Yaml yaml, MappingNode root, MappingNode defaults, String fresh) {
         this.path = path;
         this.yaml = yaml;
         this.root = root;
+        this.defaults = defaults;
         this.fresh = fresh;
         this.changed = fresh != null;
     }
 
+    /** Changes an existing file before missing keys are added, such as moving a setting to its new name. */
+    @FunctionalInterface
+    public interface Migration {
+        void migrate(YamlFile file) throws IOException;
+    }
+
     /** Reads {@code directory/name}, or the bundled {@code /name} if it doesn't exist, and adds missing keys. */
     public static YamlFile open(Path directory, String name) throws IOException {
+        return open(directory, name, Set.of(), file -> {
+        });
+    }
+
+    /**
+     * Like {@link #open(Path, String)}, running {@code migration} on an existing file first. The sections at the
+     * dotted keys in {@code freeForm} hold the administrator's own keys, so their bundled entries are examples and
+     * are only added when the whole section is missing.
+     */
+    public static YamlFile open(Path directory, String name, Set<String> freeForm, Migration migration)
+            throws IOException {
         String defaults;
         try (InputStream resource = YamlFile.class.getResourceAsStream("/" + name)) {
             if (resource == null) {
@@ -76,16 +97,17 @@ public final class YamlFile {
         Path path = directory.resolve(name);
         MappingNode bundled = mapping(yaml.compose(new StringReader(defaults)), "The bundled " + name);
         if (Files.notExists(path)) {
-            return new YamlFile(path, yaml, bundled, defaults);
+            return new YamlFile(path, yaml, bundled, bundled, defaults);
         }
         Node current = yaml.compose(new StringReader(Files.readString(path, StandardCharsets.UTF_8)));
         if (current == null) {
             // An empty file: start over from the defaults.
-            return new YamlFile(path, yaml, bundled, defaults);
+            return new YamlFile(path, yaml, bundled, bundled, defaults);
         }
-        YamlFile file = new YamlFile(path, yaml, mapping(current, name), null);
+        YamlFile file = new YamlFile(path, yaml, mapping(current, name), bundled, null);
+        migration.migrate(file);
         file.upgrade(file.root, bundled, "", SUPERSEDED.getOrDefault(name, Map.of()));
-        file.addMissing(file.root, bundled, "");
+        file.addMissing(file.root, bundled, "", freeForm);
         return file;
     }
 
@@ -128,6 +150,37 @@ public final class YamlFile {
             }
         }
         return false;
+    }
+
+    /** The value of a top-level key, or null if the file doesn't have it. */
+    public Node get(String key) throws IOException {
+        return find(root, key);
+    }
+
+    /**
+     * Puts {@code key}, with the bundled file's comments for it, in place of the top-level key {@code old}, holding
+     * {@code value}. The administrator's comments on {@code old} go with it, since they described the old setting.
+     */
+    public void replace(String old, String key, Node value) throws IOException {
+        Node keyNode = null;
+        for (NodeTuple tuple : defaults.getValue()) {
+            if (key(tuple).equals(key)) {
+                keyNode = tuple.getKeyNode();
+            }
+        }
+        if (keyNode == null) {
+            keyNode = new ScalarNode(Tag.STR, key, null, null, DumperOptions.ScalarStyle.PLAIN);
+        }
+        List<NodeTuple> tuples = root.getValue();
+        for (int index = 0; index < tuples.size(); index++) {
+            if (key(tuples.get(index)).equals(old)) {
+                tuples.set(index, new NodeTuple(keyNode, value));
+                edited = true;
+                changed = true;
+                return;
+            }
+        }
+        throw new IOException(path.getFileName() + " has no " + old);
     }
 
     /** Sets the text at a dotted key such as {@code login.wrong}, if the key's parent sections exist. */
@@ -235,7 +288,8 @@ public final class YamlFile {
         }
     }
 
-    private void addMissing(MappingNode current, MappingNode defaults, String prefix) throws IOException {
+    private void addMissing(MappingNode current, MappingNode defaults, String prefix, Set<String> freeForm)
+            throws IOException {
         Map<String, Node> values = new LinkedHashMap<>();
         for (NodeTuple tuple : current.getValue()) {
             String key = key(tuple);
@@ -250,8 +304,9 @@ public final class YamlFile {
                 current.getValue().add(tuple);
                 added.add(prefix + key);
                 changed = true;
-            } else if (existing instanceof MappingNode nested && tuple.getValueNode() instanceof MappingNode more) {
-                addMissing(nested, more, prefix + key + ".");
+            } else if (existing instanceof MappingNode nested && tuple.getValueNode() instanceof MappingNode more
+                    && !freeForm.contains(prefix + key)) {
+                addMissing(nested, more, prefix + key + ".", freeForm);
             }
         }
     }

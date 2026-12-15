@@ -1,8 +1,8 @@
-# CrackAuth: lets invited players without a Minecraft account join ONE server on this proxy.
+# CrackAuth: lets invited players without a Minecraft account join chosen servers on this proxy.
 #
 # Keep online-mode = true and modern forwarding in velocity.toml. CrackAuth skips Mojang authentication only for
 # connections that arrive through one of the hostnames below AND name an active account. Every other connection
-# authenticates with Mojang as usual. Players who skip authentication are confined to `server`.
+# authenticates with Mojang as usual. Players who skip authentication are confined to `servers`.
 #
 # Premium players are never affected, and these protections can't be turned off:
 #   - A name that a Minecraft account has, or that a premium player has ever joined this proxy with, can't be
@@ -10,13 +10,17 @@
 #   - If Mojang can't be asked, a registered name is refused rather than let in.
 #   - Cracked players get offline-mode UUIDs, which can never equal a Minecraft account's UUID.
 
-# Hostnames players type to reach the cracked server, such as cracked.example.net. Point them at this proxy in DNS.
-# Connections through any other hostname are never let in without Mojang authentication.
-hostnames:
-  - cracked.example.net
+# Hostnames players type to reach the cracked servers, such as cracked.example.net, like velocity.toml's
+# [forced-hosts]. Point them at this proxy in DNS. Connections through any other hostname are never let in without
+# Mojang authentication. Each hostname lists servers from `servers`: players start on the first, and go to the next
+# if they can't connect or are kicked, then to the rest of `servers` in order.
+forced-hosts:
+  cracked.example.net: [cracked]
 
-# The server from velocity.toml's [servers] that cracked players are sent to and confined to.
-server: cracked
+# The servers from velocity.toml's [servers] that cracked players may play on. Once logged in, they can switch
+# between them freely; never to any other. Every one of them must run the CrackAuth mod.
+servers:
+  - cracked
 
 # What to do when a name that isn't registered connects through a cracked hostname.
 #   deny: refuse it and tell the player accounts come from invite links. Names that belong to a Minecraft

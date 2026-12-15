@@ -3,6 +3,7 @@ package dev.tkkr.crackauth.velocity.config;
 import dev.tkkr.crackauth.velocity.security.AddressRange;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,20 +22,54 @@ public final class SettingsLoader {
 
     public static Settings parse(Map<String, Object> root, Function<String, String> environment) {
         Section config = new Section(root, "");
-        Set<String> hostnames = new LinkedHashSet<>();
-        for (String host : config.strings("hostnames")) {
-            String normalized = normalizeHost(host);
-            if (normalized.isEmpty()) {
-                throw new IllegalArgumentException("hostnames cannot contain blank entries");
+        if (config.values().containsKey("hostnames")) {
+            throw new IllegalArgumentException("hostnames was replaced by forced-hosts, which maps each hostname to "
+                    + "the servers it sends players to; remove hostnames");
+        }
+        if (config.values().containsKey("server")) {
+            throw new IllegalArgumentException("server was replaced by servers, a list of the servers cracked "
+                    + "players may play on; remove server");
+        }
+        List<String> servers = new ArrayList<>();
+        for (String entry : config.strings("servers")) {
+            String server = entry.strip();
+            if (server.isEmpty()) {
+                throw new IllegalArgumentException("servers cannot contain blank entries");
             }
-            hostnames.add(normalized);
+            if (servers.stream().anyMatch(server::equalsIgnoreCase)) {
+                throw new IllegalArgumentException("servers lists " + server + " twice");
+            }
+            servers.add(server);
         }
-        if (hostnames.isEmpty()) {
-            throw new IllegalArgumentException("hostnames must list at least one hostname");
+        if (servers.isEmpty()) {
+            throw new IllegalArgumentException("servers must name at least one server from velocity.toml");
         }
-        String server = config.string("server", "cracked").strip();
-        if (server.isEmpty()) {
-            throw new IllegalArgumentException("server must name a server from velocity.toml");
+        Map<String, List<String>> forcedHosts = new LinkedHashMap<>();
+        Section forced = config.section("forced-hosts");
+        for (String key : forced.values().keySet()) {
+            String host = normalizeHost(key);
+            if (host.isEmpty()) {
+                throw new IllegalArgumentException("forced-hosts cannot contain blank hostnames");
+            }
+            if (forcedHosts.containsKey(host)) {
+                throw new IllegalArgumentException("forced-hosts lists " + host + " twice");
+            }
+            List<String> targets = new ArrayList<>();
+            for (String entry : forced.strings(key)) {
+                String server = servers.stream().filter(entry.strip()::equalsIgnoreCase).findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("forced-hosts." + key + " lists "
+                                + entry.strip() + ", which isn't in servers"));
+                if (!targets.contains(server)) {
+                    targets.add(server);
+                }
+            }
+            if (targets.isEmpty()) {
+                throw new IllegalArgumentException("forced-hosts." + key + " must list at least one server");
+            }
+            forcedHosts.put(host, List.copyOf(targets));
+        }
+        if (forcedHosts.isEmpty()) {
+            throw new IllegalArgumentException("forced-hosts must list at least one hostname");
         }
         String unregistered = config.string("unregistered-names", "deny").strip().toLowerCase(Locale.ROOT);
         if (!unregistered.equals("deny") && !unregistered.equals("authenticate")) {
@@ -163,9 +198,8 @@ public final class SettingsLoader {
                 hashingSection.integer("iterations", 2, 1, 20),
                 hashingSection.integer("parallelism", 1, 1, 16));
 
-        return new Settings(java.util.Collections.unmodifiableSet(hostnames), server, unregistered.equals("authenticate"), renames,
-                database, join, web,
-                policy, hashing);
+        return new Settings(java.util.Collections.unmodifiableMap(forcedHosts), List.copyOf(servers),
+                unregistered.equals("authenticate"), renames, database, join, web, policy, hashing);
     }
 
     private static String color(String value, String setting) {
