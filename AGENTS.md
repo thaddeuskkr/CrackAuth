@@ -96,7 +96,7 @@ These are invariants; don't weaken them.
 - VelocityLimboHandler: a redirect to a limbo server that another plugin set on a kick from a server is kept, and a
   switch out of limbo to a server outside the lists is turned into one to the hostname's first server.
 - Until logged in:
-  - Proxy: blocks chat, every command except `/login` (others are hidden from the client), server switches (a locked
+  - Proxy: blocks chat, every command except `/login` (no aliases, other commands are hidden), server switches (a locked
     player stays on the server they joined; a kick from it sends them to limbo, or disconnects them without one), and
     plugin messages other than the client's brand and channel registration.
   - Backend (`LockedPackets`, `LockedConnectionMixin`): drops every serverbound packet except an allowlist that keeps

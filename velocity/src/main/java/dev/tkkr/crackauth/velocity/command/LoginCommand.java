@@ -13,7 +13,6 @@ import dev.tkkr.crackauth.velocity.storage.StoreException;
 
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * {@code /login <password>} for players who skipped Mojang authentication. It runs on the proxy, so the password
@@ -21,14 +20,14 @@ import java.util.Set;
  * grants exist.
  */
 public final class LoginCommand {
-    /** The command's names. While a player must log in, every other command is refused and hidden. */
-    public static final Set<String> NAMES = Set.of("login", "l");
+    /** Command name. While a player must log in, every other command is refused and hidden. */
+    public static final String NAME = "login";
 
     private LoginCommand() {
     }
 
     public static void register(CrackAuthPlugin plugin) {
-        var node = BrigadierCommand.literalArgumentBuilder("login")
+        var node = BrigadierCommand.literalArgumentBuilder(NAME)
                 .requires(source -> source instanceof Player player && plugin.cracked(player))
                 .executes(context -> {
                     if (context.getSource() instanceof Player player) {
@@ -45,7 +44,7 @@ public final class LoginCommand {
                         }))
                 .build();
         var manager = plugin.proxy().getCommandManager();
-        manager.register(manager.metaBuilder("login").aliases("l").plugin(plugin).build(), new BrigadierCommand(node));
+        manager.register(manager.metaBuilder(NAME).plugin(plugin).build(), new BrigadierCommand(node));
     }
 
     private static void attempt(CrackAuthPlugin plugin, CommandSource source, String password) {

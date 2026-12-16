@@ -387,7 +387,7 @@ final class ProxyListener {
         if (root.startsWith("crackauth:")) {
             root = root.substring("crackauth:".length());
         }
-        if (!LoginCommand.NAMES.contains(root)) {
+        if (!LoginCommand.NAME.equals(root)) {
             event.setResult(CommandExecuteEvent.CommandResult.denied());
             loginRequired(player);
         }
@@ -401,7 +401,7 @@ final class ProxyListener {
         // Show a player who has to log in only the commands they can use.
         List<String> hidden = new ArrayList<>();
         for (CommandNode<?> node : event.getRootNode().getChildren()) {
-            if (!LoginCommand.NAMES.contains(node.getName())) {
+            if (!LoginCommand.NAME.equals(node.getName())) {
                 hidden.add(node.getName());
             }
         }

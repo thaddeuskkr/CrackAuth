@@ -282,7 +282,7 @@ To stop other players teleporting to servers only cracked players use with Moonb
 | `/crackauth policy` | Shows the password policy. |
 | `/crackauth reload` | Reloads `config.yml` and `messages.yml`. |
 
-Players use `/login <password>` (alias `/l`) when password login is on.
+Players use `/login <password>` when password login is on.
 
 ## Account security
 
