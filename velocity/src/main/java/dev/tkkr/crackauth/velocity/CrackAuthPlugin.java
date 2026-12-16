@@ -416,6 +416,10 @@ public final class CrackAuthPlugin {
         return hashing;
     }
 
+    boolean webRunning() {
+        return web != null;
+    }
+
     boolean ready() {
         return ready && migrated;
     }

@@ -8,7 +8,7 @@ import net.minecraft.resources.Identifier;
 
 /**
  * Raw bytes on {@link AuthFrame#CHANNEL}. Velocity sends authentication frames to the backend on it, and the backend
- * asks Velocity for a player's state with a one-byte message. Velocity never forwards it to or from a client. Fabric and
+ * sends a versioned HELLO and a matching ACK. Velocity never forwards it to or from a client. Fabric and
  * NeoForge send and receive it as this payload; Forge uses its own channel API.
  */
 public record AuthPayload(byte[] data) implements CustomPacketPayload {

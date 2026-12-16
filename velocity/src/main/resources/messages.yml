@@ -18,6 +18,8 @@ prefixes:
 
 # Shown on the disconnect screen, so without a prefix.
 disconnect:
+  # <server>: the backend whose authentication handshake failed.
+  backend: '<red>Couldn''t confirm your login with <server>. Please reconnect or contact an administrator.</red>'
   rate-limited: '<red>Too many connection attempts. Wait a minute and try again.</red>'
   invalid-name: '<red>That isn''t a valid Minecraft name.</red>'
   not-registered: '<red>This name isn''t registered for cracked access.</red><newline><gray>Accounts are created from invite links; ask an administrator for one.</gray>'
@@ -102,6 +104,8 @@ crackauth:
   # What each command does, for /crackauth help <command>.
   descriptions:
     ban: 'Disable an account, sign its browsers out, and disconnect the player if they''re online.'
+    doctor: 'Ping configured servers and check the database, website and backend handshakes.'
+    status: 'Show service status and the last handshake observed on each server.'
     delete: 'Delete an account, and disconnect the player if they''re online.'
     help: 'Show the commands available to you, or detailed help for one command.'
     info: 'Show an account''s status, UUID, sign-up and last login.'
@@ -198,3 +202,31 @@ crackauth:
   reloaded: '<green>CrackAuth reloaded.</green>'
   # <note>: something about the reload to know, one line each.
   reload-note: '<yellow>• <note></yellow>'
+
+# /crackauth status and doctor. <age> is the time since the last observation in seconds.
+health:
+  database: '<green>Database connected and schema current.</green>'
+  database-error: '<red>Database or schema unavailable. Check the database settings and migration logs.</red>'
+  protocol: '<green>Proxy secret loaded. Backend protocol v<version>.</green>'
+  secret-error: '<red>Proxy secret unavailable. Configure the shared secret and restart Velocity.</red>'
+  website: '<green>Website listener started.</green>'
+  website-off: '<gray>Built-in website disabled.</gray>'
+  website-error: '<red>Website listener unavailable. Check the bind address and port.</red>'
+  restart-web: '<yellow>Restart Velocity to apply website settings.</yellow>'
+  offline: '<red>Enable online-mode in velocity.toml.</red>'
+  unavailable: '<red>Cracked logins unavailable. Check the proxy log.</red>'
+  http: '<yellow>Use HTTPS for the public website URL in production.</yellow>'
+  unknown-server: '<red><server> is missing from velocity.toml. Check the configured server names.</red>'
+  ping: '<green><server> answered a Minecraft ping.</green>'
+  ping-error: '<red><server> did not answer a Minecraft ping. Check its address, port and status settings.</red>'
+  limbo: '<gray><server> is a limbo server. No mod expected.</gray>'
+  unseen: '<gray><server> has no handshake history. Check after an offline player joins.</gray>'
+  ready: '<gray><server> sent HELLO <age>s ago. Waiting for login.</gray>'
+  sent: '<yellow><server> was sent a login frame <age>s ago. Awaiting confirmation.</yellow>'
+  acknowledged: '<green><server> confirmed a login <age>s ago.</green>'
+  incompatible: '<red><server> reported unsupported protocol v<version> <age>s ago. Update the proxy and mod together.</red>'
+  unconfigured: '<red><server> reported no usable secret <age>s ago. Check its secret files and restart it.</red>'
+  missing: '<red><server> missed HELLO <age>s ago. Check the backend mod and plugin channel.</red>'
+  failed: '<red><server> missed the login acknowledgement <age>s ago. Check mod versions, secrets, clocks and backend logs.</red>'
+  legacy: '<yellow><server> uses the old handshake. Update its mod for version and timeout checks.</yellow>'
+  timeout: '<yellow>Set login-timeout-seconds on <server> above <seconds> seconds and restart it.</yellow>'

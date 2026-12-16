@@ -17,6 +17,7 @@ public final class Locks {
         final float yaw;
         final float pitch;
         final long lockedAt;
+        int helloCount = 1;
         volatile boolean moved;
         volatile boolean refused;
         /** The highest block-change sequence of a dropped packet, so the client can drop its predictions. */

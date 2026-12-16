@@ -1,6 +1,8 @@
 package dev.tkkr.crackauth.minecraft;
 
 import dev.tkkr.crackauth.common.AuthFrame;
+import dev.tkkr.crackauth.common.BackendHandshake;
+import dev.tkkr.crackauth.common.BackendProtocol;
 import dev.tkkr.crackauth.common.NonceCache;
 import dev.tkkr.crackauth.common.Secrets;
 import dev.tkkr.crackauth.common.Usernames;
@@ -17,6 +19,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -39,6 +42,9 @@ public final class CrackAuthBackend {
         void send(ServerPlayer player, byte[] data);
     }
 
+    private record Connection(ServerPlayer player, BackendHandshake handshake) {}
+
+    private final Map<UUID, Connection> connections = new HashMap<>();
     private final Sender sender;
     private final NonceCache nonces = new NonceCache();
     private final long timeoutMillis;
@@ -74,38 +80,55 @@ public final class CrackAuthBackend {
         Locks.lock(id, new Locks.Lock(player.getX(), player.getY(), player.getZ(), player.getYRot(),
                 player.getXRot(), System.currentTimeMillis()));
         // Ask the proxy for this player's state: one already logged in is let through right away.
-        sender.send(player, new byte[]{AuthFrame.HELLO});
+        connections.put(id, new Connection(player, new BackendHandshake()));
+        hello(player);
+    }
+
+    private void hello(ServerPlayer player) {
+        sender.send(player, BackendProtocol.hello((int) (timeoutMillis / 1000), frames != null));
     }
 
     public void left(ServerPlayer player) {
-        Locks.unlock(player.getUUID());
+        UUID id = player.getUUID();
+        Connection owner = connections.get(id);
+        if (owner != null && owner.player() == player) {
+            connections.remove(id);
+            Locks.unlock(id);
+        }
     }
 
     /** Holds a locked player where they respawned, keeping the original deadline. */
     public void respawned(ServerPlayer player) {
-        Locks.Lock old = Locks.get(player.getUUID());
+        UUID id = player.getUUID();
+        connections.computeIfPresent(id, (key, old) -> new Connection(player, old.handshake()));
+        Locks.Lock old = Locks.get(id);
         if (old != null) {
-            Locks.lock(player.getUUID(), new Locks.Lock(player.getX(), player.getY(), player.getZ(),
-                    player.getYRot(), player.getXRot(), old.lockedAt));
+            Locks.Lock replacement = new Locks.Lock(player.getX(), player.getY(), player.getZ(),
+                    player.getYRot(), player.getXRot(), old.lockedAt);
+            replacement.helloCount = old.helloCount;
+            Locks.lock(id, replacement);
         }
     }
 
     /** Handles a frame from the proxy. */
     public void receive(ServerPlayer player, byte[] data) {
-        if (frames == null || !Locks.locked(player.getUUID())) {
+        UUID id = player.getUUID();
+        Connection owner = connections.get(id);
+        if (frames == null || owner == null || owner.player() != player) {
             return;
         }
+        BackendHandshake handshake = owner.handshake();
         long now = System.currentTimeMillis();
-        AuthFrame.Result result = frames.verify(data, player.getUUID(), now);
-        if (result.refusal() == AuthFrame.Refusal.BAD_MAC && rotation != null) {
-            result = rotation.verify(data, player.getUUID(), now);
-        }
-        if (result.frame() == null) {
-            LOGGER.warn("Refused a CrackAuth frame for {}: {}", player.getGameProfile().name(), result.refusal());
+        if (!Locks.locked(id)) {
+            byte[] ack = handshake.retry(data, now);
+            if (ack != null) {
+                sender.send(player, ack);
+            }
             return;
         }
-        if (!nonces.accept(result.frame().nonce(), now)) {
-            LOGGER.warn("Refused a replayed CrackAuth frame for {}", player.getGameProfile().name());
+        String refusal = handshake.verify(id, data, now, frames, rotation, nonces);
+        if (refusal != null) {
+            LOGGER.warn("Refused a CrackAuth frame for {}: {}", player.getGameProfile().name(), refusal);
             return;
         }
         Locks.Lock lock = Locks.get(player.getUUID());
@@ -116,7 +139,7 @@ public final class CrackAuthBackend {
             }
             // The proxy hid every command while the player was locked; send them the full tree now.
             player.level().getServer().getCommands().sendCommands(player);
-            sender.send(player, new byte[]{AuthFrame.ACK});
+            sender.send(player, BackendProtocol.acknowledgement(data));
             LOGGER.info("{} logged in through CrackAuth", player.getGameProfile().name());
         }
     }
@@ -136,6 +159,10 @@ public final class CrackAuthBackend {
                 Locks.unlock(entry.getKey());
                 player.connection.disconnect(Component.literal("You didn't log in in time."));
                 continue;
+            }
+            if (lock.helloCount < 3 && now - lock.lockedAt >= lock.helloCount * 1000L) {
+                lock.helloCount++;
+                hello(player);
             }
             if (lock.moved) {
                 lock.moved = false;

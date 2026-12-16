@@ -437,6 +437,9 @@ final class ProxyListener {
     @Subscribe
     public void onServerPostConnect(ServerPostConnectEvent event) {
         Player player = event.getPlayer();
+        if (plugin.bridge() != null && plugin.cracked(player)) {
+            player.getCurrentServer().ifPresent(plugin.bridge()::connected);
+        }
         if (plugin.locked(player)) {
             plugin.sessions().get(player.getUniqueId()).ifPresent(session -> plugin.promptLogin(player, session));
         } else {

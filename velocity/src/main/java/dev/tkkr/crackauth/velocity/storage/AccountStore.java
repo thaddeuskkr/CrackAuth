@@ -15,6 +15,9 @@ public interface AccountStore extends AutoCloseable {
 
     void migrate() throws StoreException;
 
+    /** Read-only connectivity and schema check. */
+    boolean healthy() throws StoreException;
+
     Optional<Account> find(String usernameKey) throws StoreException;
 
     /** The account with this id. */

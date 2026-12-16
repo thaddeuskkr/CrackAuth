@@ -3,8 +3,14 @@ package dev.tkkr.crackauth.velocity;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import dev.tkkr.crackauth.common.AuthFrame;
+import dev.tkkr.crackauth.common.BackendProtocol;
 
 import java.time.Duration;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Tells the cracked backend that a player has logged in, with a frame only Velocity can create. The backend keeps
@@ -13,6 +19,11 @@ import java.time.Duration;
 final class BackendBridge {
     static final MinecraftChannelIdentifier CHANNEL = MinecraftChannelIdentifier.from(AuthFrame.CHANNEL);
 
+    record Observation(BackendLink.State state, BackendProtocol.Hello hello, long time) {}
+
+    // A failed switch may never fire PostConnect. Don't retain abandoned connections.
+    private final Map<ServerConnection, BackendLink> links = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<String, Observation> observations = new ConcurrentHashMap<>();
     private final AuthFrame frames;
     private final CrackAuthPlugin plugin;
     private final FrameDelivery<ServerConnection> delivery;
@@ -22,37 +33,96 @@ final class BackendBridge {
         this.frames = frames;
         delivery = new FrameDelivery<>(
                 retry -> plugin.proxy().getScheduler().buildTask(plugin, retry).delay(Duration.ofSeconds(1)).schedule(),
-                connection -> eligible(connection) && connection.getPlayer().getCurrentServer().orElse(null) == connection,
+                connection -> current(connection) && !plugin.locked(connection.getPlayer()),
                 (connection, frame) -> connection.sendPluginMessage(CHANNEL, frame),
-                connection -> plugin.logger().warn("No CrackAuth acknowledgement from {} for {}. " +
-                                "Check mod version, secret and clocks",
-                        connection.getServerInfo().getName(), connection.getPlayer().getUsername()));
+                connection -> timeout(connection, BackendLink.State.SENT));
     }
 
-    /** Acknowledgements can stop retries on this connection only. They never authenticate a player. */
-    void receive(ServerConnection connection, byte[] data) {
-        if (data.length != 1) {
+    private BackendLink link(ServerConnection connection) {
+        return links.computeIfAbsent(connection, ignored -> new BackendLink());
+    }
+
+    Observation last(String server) {
+        return observations.get(server.toLowerCase(Locale.ROOT));
+    }
+
+    private void observe(ServerConnection connection, BackendLink link) {
+        observations.put(connection.getServerInfo().getName().toLowerCase(Locale.ROOT),
+                new Observation(link.state(), link.hello(), System.currentTimeMillis()));
+    }
+
+    void connected(ServerConnection connection) {
+        if (!current(connection)) {
             return;
         }
-        if (data[0] == AuthFrame.ACK) {
+        BackendLink link = link(connection);
+        link.connected();
+        plugin.proxy().getScheduler().buildTask(plugin, () -> timeout(connection, BackendLink.State.WAITING))
+                .delay(Duration.ofSeconds(5)).schedule();
+        sendAuthenticated(connection);
+    }
+
+    void receive(ServerConnection connection, byte[] data) {
+        if (!managed(connection)) {
+            return;
+        }
+        BackendLink link = link(connection);
+        if (link.acknowledge(data)) {
             delivery.acknowledge(connection);
-        } else if (data[0] == AuthFrame.HELLO) {
+            observe(connection, link);
+            return;
+        }
+        BackendProtocol.Hello hello = BackendProtocol.parse(data);
+        if (hello != null && link.hello(hello)) {
+            observe(connection, link);
             sendAuthenticated(connection);
         }
     }
 
     void sendAuthenticated(ServerConnection connection) {
-        if (!eligible(connection)) {
+        if (!current(connection)) {
+            return;
+        }
+        BackendLink link = link(connection);
+        if (link.state() == BackendLink.State.INCOMPATIBLE || link.state() == BackendLink.State.UNCONFIGURED) {
+            disconnect(connection, link);
+            return;
+        }
+        if (link.state() != BackendLink.State.READY || plugin.locked(connection.getPlayer())) {
             return;
         }
         byte[] frame = frames.encode(AuthFrame.Type.AUTHENTICATED, connection.getPlayer().getUniqueId(),
                 System.currentTimeMillis());
-        delivery.start(connection, frame);
+        if (link.begin(frame)) {
+            observe(connection, link);
+            delivery.start(connection, frame);
+        }
     }
 
-    private boolean eligible(ServerConnection connection) {
+    private void timeout(ServerConnection connection, BackendLink.State expected) {
+        if (!current(connection)) {
+            return;
+        }
+        BackendLink link = link(connection);
+        if (link.timeout(expected)) {
+            observe(connection, link);
+            disconnect(connection, link);
+        }
+    }
+
+    private void disconnect(ServerConnection connection, BackendLink link) {
+        String server = connection.getServerInfo().getName();
+        plugin.logger().warn("CrackAuth handshake with {} failed ({}). Run /crackauth doctor", server, link.state());
+        connection.getPlayer().disconnect(plugin.messages().render("disconnect.backend", Map.of("server", server)));
+    }
+
+    private boolean current(ServerConnection connection) {
+        return managed(connection) && connection.getPlayer().getCurrentServer().orElse(null) == connection;
+    }
+
+    private boolean managed(ServerConnection connection) {
         var player = connection.getPlayer();
-        return player.isActive() && plugin.cracked(player) && !plugin.locked(player)
+        return player.isActive() && plugin.cracked(player)
                 && plugin.settings().crackedServer(connection.getServerInfo().getName());
     }
 }

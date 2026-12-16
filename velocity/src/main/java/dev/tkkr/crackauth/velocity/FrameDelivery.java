@@ -36,8 +36,7 @@ final class FrameDelivery<C> {
         if (pending.get(connection) != frame) {
             return;
         }
-        // The first HELLO may precede Velocity publishing the new current server.
-        if (remaining < ATTEMPTS && !current.test(connection)) {
+        if (!current.test(connection)) {
             pending.remove(connection, frame);
         } else if (remaining == 0) {
             if (pending.remove(connection, frame)) {

@@ -111,9 +111,31 @@ doing anything; without it, a server can't be listed.
 Install the mod only on servers in `servers`. It freezes every player with an offline-mode UUID until the proxy
 unfreezes them, so on a server reached any other way it would freeze everyone without a Minecraft account.
 
-Update every backend mod before the proxy. The proxy tries delivery up to three times, one second apart.
-If it logs a missing acknowledgement, check the mod version, shared secret and system clocks. Older mods
-can unlock players but cannot acknowledge delivery.
+**Upgrade the proxy and all backend mods together before reopening joins.** The new proxy accepts the
+previous one-byte handshake if the mod supports acknowledgements. Older mods that never acknowledge
+logins will cause disconnects. Older proxies may ignore the new handshake.
+
+#### Checking backend connections
+
+Run `/crackauth status` to check database access, the built-in website listener, proxy secret and protocol,
+and the most recent handshake observed on each configured backend since startup. Run `/crackauth doctor`
+to also ping each registered server and check for legacy mods and conflicting login timeouts. These checks
+use the running configuration. They do not test the public HTTPS reverse proxy.
+
+- **No handshake history** means the proxy has no evidence yet. A successful Minecraft ping only shows
+  reachability. Join with an invited account and check for a confirmed login. Limbo servers need no mod.
+- **Missing HELLO** means no usable greeting arrived within five seconds of connecting. Verify the mod is
+  installed on the correct server and that the plugin channel works. A missing mod leaves players without
+  the backend freeze, even during that window. Keep unverified servers out of the public rotation.
+- **Incompatible protocol or missing secret** requires matching builds or a valid shared secret. Restart the
+  affected server after correcting its configuration.
+- **Missing acknowledgement** means the proxy sent the same signed login frame up to three times, one
+  second apart, without confirmation. Check both logs, shared secrets and clock synchronization.
+- Keep `login-timeout-seconds` in the backend's `config/crackauth.properties` longer than
+  `join.login-timeout-seconds` on the proxy.
+
+The proxy disconnects the affected offline player on handshake failure. A fresh connection starts a new
+handshake. Premium players and configured limbo connections skip these checks.
 
 #### Rotating the shared secret
 
@@ -245,6 +267,8 @@ To stop other players teleporting to servers only cracked players use with Moonb
 
 | Command | What it does |
 |---|---|
+| `/crackauth status` | Shows service status and recent backend handshakes. |
+| `/crackauth doctor` | Checks server reachability, configuration and backend compatibility. |
 | `/crackauth invite [uses] [expiry]` | Creates an invite link. |
 | `/crackauth invites` | Lists working invite links. |
 | `/crackauth revoke <id>` | Stops an invite link. |

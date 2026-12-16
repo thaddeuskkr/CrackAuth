@@ -10,6 +10,7 @@ import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.proxy.Player;
 import dev.tkkr.crackauth.common.Usernames;
 import dev.tkkr.crackauth.velocity.CrackAuthPlugin;
+import dev.tkkr.crackauth.velocity.Diagnostics;
 import dev.tkkr.crackauth.velocity.config.PasswordPolicy;
 import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.security.InviteTokens;
@@ -58,6 +59,7 @@ public final class AdminCommand {
     private static final List<Help> HELP = List.of(
             new Help("ban", "/crackauth ban <name>"),
             new Help("delete", "/crackauth delete <name>"),
+            new Help("doctor", "/crackauth doctor"),
             new Help("help", "/crackauth help [command]"),
             new Help("info", "/crackauth info <name>"),
             new Help("invite", "/crackauth invite [uses|unlimited] [expiry]"),
@@ -69,6 +71,7 @@ public final class AdminCommand {
             new Help("resetpassword", "/crackauth resetpassword <name>"),
             new Help("revoke", "/crackauth revoke <id>"),
             new Help("signout", "/crackauth signout <name>"),
+            new Help("status", "/crackauth status"),
             new Help("unban", "/crackauth unban <name>"),
             new Help("unprotect", "/crackauth unprotect <name>"));
 
@@ -122,6 +125,14 @@ public final class AdminCommand {
                 .then(BrigadierCommand.requiredArgumentBuilder("id", LongArgumentType.longArg(1))
                         .executes(context -> run(plugin, context, source -> revoke(plugin, source,
                                 LongArgumentType.getLong(context, "id"))))));
+        for (String name : List.of("status", "doctor")) {
+            root.then(subcommand(name, plugin).executes(context -> run(plugin, context, source -> {
+                version(plugin, source);
+                for (Component line : Diagnostics.report(plugin, name.equals("doctor"))) {
+                    reply(plugin, source, line);
+                }
+            })));
+        }
         root.then(subcommand("policy", plugin).executes(context -> {
             policy(plugin, context.getSource());
             return Command.SINGLE_SUCCESS;

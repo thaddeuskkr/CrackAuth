@@ -33,7 +33,7 @@ public final class AuthFrame {
     /** How far a frame's issue time may be from the receiver's clock. */
     public static final Duration MAX_AGE = Duration.ofSeconds(30);
 
-    static final int VERSION = 1;
+    public static final int VERSION = 1;
     static final int NONCE_BYTES = 16;
     static final int MAC_BYTES = 32;
     static final int BODY_BYTES = 1 + 1 + 16 + 8 + NONCE_BYTES;

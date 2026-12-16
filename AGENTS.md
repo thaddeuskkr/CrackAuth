@@ -74,8 +74,17 @@ These are invariants; don't weaken them.
   after 30 seconds, single use (`NonceCache`). The proxy drops any client message on the frame channel. A missing or
   wrong secret means nobody is unfrozen. The backend still requires modern forwarding. During rotation only,
   backends also accept a second key from `config/crackauth-rotation.txt` with the same nonce cache.
-  HELLO (1) requests state. ACK (2) only stops retries after unlock on the same backend connection.
-  FrameDelivery sends the same signed bytes up to three times. Never use an ACK to authorize a player.
+  BackendProtocol HELLO is [1, frame version, timeout seconds (unsigned big-endian short), key loaded].
+  ACK is [2, frame version, 16-byte frame nonce]. Only a legacy one-byte HELLO permits a one-byte ACK.
+  Never use an ACK to authorize a player. The signed frame layout stays v1.
+  BackendLink waits for HELLO, ServerPostConnect and authenticated proxy state in any order. A missing HELLO
+  after five seconds, incompatible version, unconfigured key or exhausted delivery disconnects only the current
+  offline connection on a managed server. FrameDelivery sends the same bytes up to three times a second apart.
+  BackendHandshake can repeat the ACK for an exact retry without unlocking twice. Preserve its owner on respawn
+  and share NonceCache across players, reconnects and rotation keys.
+- Diagnostics runs on the command worker. Status checks the schema and reports the latest observation per
+  server. Doctor also pings registered servers concurrently with a three-second deadline. A ping cannot prove
+  mod installation. Keep limbo and premium players out of handshake tracking.
 - A session belongs to one Velocity Player instance. Confirm account ID, UUID, name, status and auth_version
   before accepting a pending login or completing a challenge. Only the owning disconnect may end the session.
 - Cracked players only ever reach the servers in `servers` and `limbo-servers` (`ProxyListener`): the initial server

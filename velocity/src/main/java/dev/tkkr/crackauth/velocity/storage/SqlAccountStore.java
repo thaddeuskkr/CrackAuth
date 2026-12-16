@@ -51,6 +51,18 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     @Override
+    public boolean healthy() throws StoreException {
+        return run("check the CrackAuth schema", connection -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.setQueryTimeout(3);
+                try (ResultSet rows = statement.executeQuery("SELECT MAX(version) FROM " + schema)) {
+                    return rows.next() && rows.getInt(1) == SCHEMA_VERSION;
+                }
+            }
+        });
+    }
+
+    @Override
     public void migrate() throws StoreException {
         run("create the CrackAuth tables", connection -> {
             try (Statement statement = connection.createStatement()) {
