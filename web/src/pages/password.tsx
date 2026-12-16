@@ -57,7 +57,7 @@ export function PasswordPage({ config }: { config: SiteConfig }) {
         <h1 className="font-heading font-wide text-2xl font-bold tracking-tight">Change your password</h1>
         <p className="leading-relaxed text-muted-foreground">
           For <strong className="text-foreground">{username}</strong>. Join authorizations you made before the
-          change stop working, and every other browser is signed out.
+          change stop working. Your game disconnects and every other browser is signed out.
         </p>
       </div>
       {result && <ResultAlert ok={result.ok} message={result.message} />}

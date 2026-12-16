@@ -30,9 +30,6 @@ import java.util.UUID;
  * the constructor runs on the server thread.
  */
 public final class CrackAuthBackend {
-    /** What the backend sends the proxy to ask for a player's state. */
-    public static final byte HELLO = 1;
-
     private static final Logger LOGGER = LoggerFactory.getLogger("CrackAuth");
     private static final int DEFAULT_TIMEOUT_SECONDS = 300;
 
@@ -46,13 +43,19 @@ public final class CrackAuthBackend {
     private final NonceCache nonces = new NonceCache();
     private final long timeoutMillis;
     private AuthFrame frames;
+    private AuthFrame rotation;
 
     public CrackAuthBackend(Path configDir, Sender sender) {
         this.sender = sender;
         timeoutMillis = loadTimeout(configDir.resolve("crackauth.properties")) * 1000L;
         try {
             frames = new AuthFrame(Secrets.load(configDir.resolve("crackauth-secret.txt")));
+            rotation = Secrets.rotationKey(configDir.resolve("crackauth-rotation.txt"));
+            if (rotation != null) {
+                LOGGER.warn("CrackAuth accepts a second secret. Remove the rotation file after switching the proxy.");
+            }
         } catch (IOException | RuntimeException e) {
+            frames = null;
             LOGGER.error("CrackAuth can't let offline-mode players in: {} They will stay frozen until they time out.",
                     e.getMessage());
         }
@@ -71,7 +74,7 @@ public final class CrackAuthBackend {
         Locks.lock(id, new Locks.Lock(player.getX(), player.getY(), player.getZ(), player.getYRot(),
                 player.getXRot(), System.currentTimeMillis()));
         // Ask the proxy for this player's state: one already logged in is let through right away.
-        sender.send(player, new byte[]{HELLO});
+        sender.send(player, new byte[]{AuthFrame.HELLO});
     }
 
     public void left(ServerPlayer player) {
@@ -94,6 +97,9 @@ public final class CrackAuthBackend {
         }
         long now = System.currentTimeMillis();
         AuthFrame.Result result = frames.verify(data, player.getUUID(), now);
+        if (result.refusal() == AuthFrame.Refusal.BAD_MAC && rotation != null) {
+            result = rotation.verify(data, player.getUUID(), now);
+        }
         if (result.frame() == null) {
             LOGGER.warn("Refused a CrackAuth frame for {}: {}", player.getGameProfile().name(), result.refusal());
             return;
@@ -110,6 +116,7 @@ public final class CrackAuthBackend {
             }
             // The proxy hid every command while the player was locked; send them the full tree now.
             player.level().getServer().getCommands().sendCommands(player);
+            sender.send(player, new byte[]{AuthFrame.ACK});
             LOGGER.info("{} logged in through CrackAuth", player.getGameProfile().name());
         }
     }

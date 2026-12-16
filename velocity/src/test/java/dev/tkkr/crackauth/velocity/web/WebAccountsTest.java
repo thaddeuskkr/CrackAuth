@@ -37,6 +37,13 @@ class WebAccountsTest {
         final Map<String, Waiting> waiting = new HashMap<>();
         final List<String> approved = new java.util.ArrayList<>();
         final List<String> denied = new java.util.ArrayList<>();
+        final List<java.util.UUID> revoked = new java.util.ArrayList<>();
+
+        @Override
+        public void revoked(java.util.UUID playerId) {
+            revoked.add(playerId);
+        }
+
         final List<String> renamed = new java.util.ArrayList<>();
 
         @Override
@@ -269,12 +276,13 @@ class WebAccountsTest {
         WebSession third = signIn("Steve");
         WebAccounts.Outcome everywhere = web.signOutEverywhere(third);
         assertTrue(everywhere.signOut());
+        assertEquals(List.of(third.account().playerId()), connections.revoked);
         assertEquals("Signed out of 2 browsers.", everywhere.message());
         assertEquals(0, store.countWebSessions(second.account().id(), System.currentTimeMillis()));
 
         // Signing out everywhere also makes the next join ask for approval again.
         long id = second.account().id();
-        store.rememberLogin(id, new byte[] {(byte) 203, 0, 113, 7}, System.currentTimeMillis() + 60_000, 0);
+        store.rememberLogin(id, store.findById(id).orElseThrow().authVersion(), new byte[] {(byte) 203, 0, 113, 7}, System.currentTimeMillis() + 60_000, 0);
         assertEquals("Signed out of 1 browser. Your next join will need approval again.",
                 web.signOutEverywhere(signIn("Steve")).message());
         assertFalse(store.loginRemembered(id, new byte[] {(byte) 203, 0, 113, 7}, java.util.Arrays::equals,
@@ -451,6 +459,7 @@ class WebAccountsTest {
         assertEquals(401, web.changePassword(session, "nope", next, HOME, 0).status());
         assertFalse(web.changePassword(session, PASSWORD, "short", HOME, 0).ok());
         WebAccounts.Outcome changed = web.changePassword(session, PASSWORD, next, HOME, 0);
+        assertEquals(List.of(session.account().playerId()), connections.revoked);
         assertTrue(changed.ok(), changed.message());
         assertTrue(changed.message().contains("1 other browser was signed out"), changed.message());
         assertTrue(hasher.verify(next, store.find("steve").orElseThrow().passwordHash()));

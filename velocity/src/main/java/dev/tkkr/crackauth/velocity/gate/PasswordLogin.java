@@ -53,15 +53,14 @@ public final class PasswordLogin {
             return new LockedOut(JoinGate.minutes(locked));
         }
         Optional<Account> found = store.find(session.key());
-        if (found.isEmpty() || found.get().id() != session.accountId()
-                || found.get().status() != Account.Status.ACTIVE) {
+        if (found.isEmpty() || !session.matches(found.get())) {
             return new AccountGone();
         }
         Account account = found.get();
         if (hasher.verify(password, account.passwordHash())) {
             lockouts.succeed(session.key(), session.network());
-            if (hasher.needsRehash(account.passwordHash())) {
-                store.setPassword(account.id(), hasher.hash(password));
+            if (hasher.needsRehash(account.passwordHash()) && !store.rehash(account, hasher.hash(password))) {
+                return new AccountGone();
             }
             return new Success();
         }

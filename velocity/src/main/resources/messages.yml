@@ -37,7 +37,10 @@ disconnect:
   denied: '<red>This connection was denied from a browser signed in to your account.</red>'
   too-many: '<red>Too many wrong passwords.</red>'
   timeout: '<red>You didn''t log in in time.</red>'
+  signed-out: '<yellow>You were signed out. Sign in again to play.</yellow>'
   account-disabled: '<red>Your account was disabled.</red>'
+  # The administrator changed your password.
+  password-reset: '<yellow>Your password was reset. Sign in again with your new password.</yellow>'
   name-claimed: '<red>A Minecraft account with this name just joined, so you can''t play under it any more.</red><newline><gray>Sign in at <white><url></white> to choose a new name, or ask an administrator. You keep everything you had.</gray>'
   # <name>: the account's new name.
   renamed: '<yellow>Your account is now called <name>.</yellow><newline><gray>Join again with that name. You keep everything you had.</gray>'
@@ -110,7 +113,7 @@ crackauth:
     rename: 'Rename an account, with the same checks as sign-up. The player keeps their UUID and data, and is disconnected if online.'
     resetpassword: 'Set a new random password that meets the policy and show it once. Signs every browser out and disconnects the player if online.'
     revoke: 'Stop an invite link from working. Accounts it created are kept.'
-    signout: 'Sign every browser out of an account and forget its remembered logins.'
+    signout: 'Sign out every browser, disconnect the player, and revoke join grants and remembered logins.'
     unban: 'Re-enable a disabled account.'
     unprotect: 'Release a protected name. Mojang is still asked on every cracked login.'
   invalid-name: '<red><name> isn''t a valid name.</red>'

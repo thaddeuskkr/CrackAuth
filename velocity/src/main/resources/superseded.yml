@@ -2,6 +2,8 @@
 # still equals one of these was never changed, so it is replaced with the current default, or removed if the key
 # no longer exists. Not for editing.
 messages.yml:
+  crackauth.descriptions.signout:
+    - 'Sign every browser out of an account and forget its remembered logins.'
   disconnect.server-unavailable:
     - '<red>The cracked server isn''t available right now.</red>'
   login.server-denied:

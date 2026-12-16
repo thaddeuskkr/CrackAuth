@@ -222,6 +222,13 @@ public final class WebServer {
             default -> accounts.changePassword(session, string(body, "current"), string(body, "password"), client,
                     now);
         };
+        // Log only server-selected operations, validated account identities and results. Never log request bodies.
+        if (!endpoint.equals("invite") && !endpoint.equals("approval")) {
+            Object actor = outcome.session() != null ? outcome.data().get("username")
+                    : session == null ? "anonymous" : session.account().id();
+            String action = endpoint.equals("approve") && !bool(body, "approve") ? "deny" : endpoint;
+            logger.info("CrackAuth audit web action={} account={} status={}", action, actor, outcome.status());
+        }
         // A stale cookie is cleared, so the page doesn't keep sending it.
         reply(exchange, outcome, session == null && cookie(exchange) != null);
     }

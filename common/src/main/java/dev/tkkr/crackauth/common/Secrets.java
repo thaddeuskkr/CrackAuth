@@ -35,6 +35,18 @@ public final class Secrets {
             throw new IllegalStateException("No CrackAuth secret is configured. Set " + ENVIRONMENT + " or "
                     + FILE_ENVIRONMENT + (fallbackFile == null ? "" : ", or create " + fallbackFile) + ".");
         }
+        return parse(value, source);
+    }
+
+    /** An optional, explicitly provisioned second verification key for a rolling rotation. */
+    public static AuthFrame rotationKey(Path file) throws IOException {
+        if (Files.notExists(file)) {
+            return null;
+        }
+        return new AuthFrame(parse(Files.readString(file, StandardCharsets.UTF_8), file.toString()));
+    }
+
+    private static byte[] parse(String value, String source) {
         byte[] secret = value.strip().getBytes(StandardCharsets.UTF_8);
         if (secret.length < AuthFrame.MIN_SECRET_BYTES) {
             throw new IllegalStateException("The CrackAuth secret from " + source + " is shorter than "

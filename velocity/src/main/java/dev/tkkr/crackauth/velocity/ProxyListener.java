@@ -54,7 +54,10 @@ final class ProxyListener {
     private static final short CONFINE = Short.MIN_VALUE + 2;
 
     private final CrackAuthPlugin plugin;
-    /** Premium names already protected since the proxy started, so each login doesn't write to the database. */
+    // Two Velocity connections may temporarily share a UUID during a reconnect.
+    private final Map<Player, Sessions.Session> owners =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+    /** Premium names already protected since the proxy started. */
     private final Set<String> protectedThisRun = ConcurrentHashMap.newKeySet();
     /**
      * How long a server that kicked a cracked player is skipped when choosing where to send them next, so two servers
@@ -177,14 +180,14 @@ final class ProxyListener {
     }
 
     @Subscribe(priority = LATE)
-    public void onLogin(LoginEvent event) {
+    public EventTask onLogin(LoginEvent event) {
         Player player = event.getPlayer();
         if (player.isOnlineMode() || !event.getResult().isAllowed()) {
-            return;
+            return done();
         }
         if (!Usernames.isOfflineId(player.getUniqueId())) {
             // Not an offline-mode identity, such as a Floodgate Bedrock player: not CrackAuth's to judge.
-            return;
+            return done();
         }
         boolean authenticated = !plugin.settings().join().requireLogin();
         byte[] address = AddressPrefix.canonical(player.getRemoteAddress().getAddress());
@@ -194,11 +197,23 @@ final class ProxyListener {
         if (session.isEmpty()) {
             // An offline-mode login CrackAuth didn't decide on, or whose player id another plugin changed.
             event.setResult(ResultedEvent.ComponentResult.denied(plugin.messages().render("disconnect.not-authorized")));
-            return;
+            return done();
         }
-        if (session.get().authenticated()) {
-            recordLogin(session.get(), address);
-        }
+        Sessions.Session started = session.get();
+        owners.put(player, started);
+        return EventTask.resumeWhenComplete(CompletableFuture.runAsync(() -> {
+            try {
+                if (plugin.store().findById(started.accountId()).filter(started::matches).isEmpty()) {
+                    event.setResult(ResultedEvent.ComponentResult.denied(
+                            plugin.messages().render("disconnect.not-authorized")));
+                } else if (started.authenticated()) {
+                    recordLogin(started, address);
+                }
+            } catch (StoreException | RuntimeException e) {
+                plugin.logger().warn("Couldn't confirm CrackAuth account {}", started.accountId(), e);
+                event.setResult(ResultedEvent.ComponentResult.denied(plugin.messages().render("disconnect.error")));
+            }
+        }, plugin.database()));
     }
 
     @Subscribe
@@ -220,8 +235,11 @@ final class ProxyListener {
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
-        plugin.sessions().end(event.getPlayer().getUniqueId());
-        recentKicks.remove(event.getPlayer().getUniqueId());
+        Sessions.Session owner = owners.remove(event.getPlayer());
+        if (owner != null) {
+            plugin.sessions().end(owner);
+            recentKicks.remove(owner.player());
+        }
     }
 
     @Subscribe(priority = CONFINE)
@@ -407,11 +425,8 @@ final class ProxyListener {
         // Nothing on this channel is ever forwarded: a client must never reach the backend with it.
         event.setResult(PluginMessageEvent.ForwardResult.handled());
         if (event.getSource() instanceof ServerConnection connection) {
-            // A cracked backend asks for a player's state when they join it; answer on the connection that asked.
-            Player player = connection.getPlayer();
-            if (plugin.cracked(player) && !plugin.locked(player)
-                    && plugin.settings().crackedServer(connection.getServerInfo().getName())) {
-                plugin.answerBackend(connection);
+            if (plugin.bridge() != null) {
+                plugin.bridge().receive(connection, event.getData());
             }
         } else if (event.getSource() instanceof Player player) {
             plugin.logger().warn("{} sent a message on {}, which only the proxy may use; dropped it",

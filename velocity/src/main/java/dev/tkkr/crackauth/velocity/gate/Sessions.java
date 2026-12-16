@@ -35,6 +35,7 @@ public final class Sessions {
         private final String code;
         private final long joinedAt;
         private final long accountId;
+        private final long authVersion;
         private final String username;
         private final byte[] address;
         private final String network;
@@ -45,12 +46,13 @@ public final class Sessions {
         private final AtomicBoolean checking = new AtomicBoolean();
         private volatile long promptedAt;
 
-        Session(UUID player, String code, long joinedAt, long accountId, String username, byte[] address,
+        Session(UUID player, String code, long joinedAt, long accountId, long authVersion, String username, byte[] address,
                 String network, boolean remembered) {
             this.player = player;
             this.code = code;
             this.joinedAt = joinedAt;
             this.accountId = accountId;
+            this.authVersion = authVersion;
             this.username = username;
             this.address = address.clone();
             this.network = network;
@@ -85,8 +87,18 @@ public final class Sessions {
             return joinedAt;
         }
 
+        public long authVersion() {
+            return authVersion;
+        }
+
         public long accountId() {
             return accountId;
+        }
+
+        public boolean matches(Account account) {
+            return account.id() == accountId && account.playerId().equals(player)
+                    && account.status() == Account.Status.ACTIVE && account.username().equals(username)
+                    && account.authVersion() == authVersion;
         }
 
         public String username() {
@@ -184,16 +196,16 @@ public final class Sessions {
         boolean remembered = expected.remembered && !authenticated;
         do {
             code = newCode();
-            session = new Session(player, code, now, expected.account.id(), username, address, expected.network,
-                    remembered);
+            session = new Session(player, code, now, expected.account.id(), expected.account.authVersion(),
+                    username, address, expected.network, remembered);
         } while (codes.putIfAbsent(code, session) != null);
         if (authenticated || remembered) {
             session.authenticate();
             codes.remove(code);
         }
-        Session previous = sessions.put(player, session);
-        if (previous != null) {
-            codes.remove(previous.code, previous);
+        if (sessions.putIfAbsent(player, session) != null) {
+            codes.remove(code, session);
+            return Optional.empty();
         }
         return Optional.of(session);
     }
@@ -212,9 +224,15 @@ public final class Sessions {
     }
 
     /** Marks a session logged in, however it happened, so its code stops working. */
-    public void authenticated(Session session) {
-        session.authenticate();
-        codes.remove(session.code, session);
+    public boolean authenticated(Session session) {
+        synchronized (session) {
+            if (session.authenticated() || sessions.get(session.player) != session) {
+                return false;
+            }
+            session.authenticate();
+            codes.remove(session.code, session);
+            return true;
+        }
     }
 
     /** The code without separators, upper case, or null when it can't be a code. */
@@ -246,9 +264,8 @@ public final class Sessions {
         return Optional.ofNullable(sessions.get(player));
     }
 
-    public void end(UUID player) {
-        Session session = sessions.remove(player);
-        if (session != null) {
+    public void end(Session session) {
+        if (sessions.remove(session.player, session)) {
             codes.remove(session.code, session);
         }
     }

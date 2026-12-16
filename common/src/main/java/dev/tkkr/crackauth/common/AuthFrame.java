@@ -25,6 +25,9 @@ import java.util.UUID;
 public final class AuthFrame {
     /** The plugin message channel frames travel on. Velocity drops any message on it that a client sends. */
     public static final String CHANNEL = "crackauth:auth";
+    public static final byte HELLO = 1;
+    public static final byte ACK = 2;
+
     /** The shortest secret accepted, in bytes. */
     public static final int MIN_SECRET_BYTES = 32;
     /** How far a frame's issue time may be from the receiver's clock. */

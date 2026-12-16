@@ -56,7 +56,7 @@ function Site() {
   const [config, setConfig] = useState<SiteConfig | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   // A notice belongs to the page it was shown on, so moving to another page drops it.
-  const [notice, setNotice] = useState<{ route: Route; message: string } | null>(null)
+  const [notice, setNotice] = useState<{ route: Route; ok: boolean; message: string } | null>(null)
 
   useEffect(() => {
     api<SiteConfig>("config").then((result) => {
@@ -88,10 +88,10 @@ function Site() {
               </NavLink>
             )}
           </nav>
-          <AccountMenu onNotice={(message) => setNotice({ route, message })} />
+          <AccountMenu onNotice={(result) => setNotice({ route, ...result })} />
         </header>
       )}
-      {notice?.route === route && <ResultAlert ok message={notice.message} />}
+      {notice?.route === route && <ResultAlert ok={notice.ok} message={notice.message} />}
       <Card>
         <CardContent>
           {failed ? (

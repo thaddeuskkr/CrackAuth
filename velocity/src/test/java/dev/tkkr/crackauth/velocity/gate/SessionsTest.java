@@ -18,14 +18,14 @@ class SessionsTest {
 
     private static Account account(String name) {
         return new Account(1, Usernames.offlineId(name), name, "hash", Account.Status.ACTIVE, 0, null, null, null,
-                null);
+                null, 0);
     }
 
     @Test
     void aRenamedAccountPlaysUnderItsOwnIdNotOneFromItsName() {
         Sessions sessions = new Sessions();
         UUID kept = Usernames.offlineId("Steve");
-        Account renamed = new Account(1, kept, "Alex", "hash", Account.Status.ACTIVE, 0, null, null, null, null);
+        Account renamed = new Account(1, kept, "Alex", "hash", Account.Status.ACTIVE, 0, null, null, null, null, 0);
         sessions.expect(renamed, HOME, "203.0.113.7/32", 0);
 
         assertEquals(kept, sessions.expectedId("Alex", 1).orElseThrow());
@@ -71,6 +71,20 @@ class SessionsTest {
     }
 
     @Test
+    void overlappingConnectionsCannotReplaceOrEndAnotherSession() {
+        Sessions sessions = new Sessions();
+        Sessions.Session first = start(sessions, "Steve");
+        sessions.expect(account("Steve"), HOME, "n", 0);
+        assertTrue(sessions.start(first.player(), "Steve", HOME, true, 1).isEmpty());
+        sessions.end(first);
+        Sessions.Session next = start(sessions, "Steve");
+        sessions.end(first);
+        assertFalse(sessions.authenticated(first));
+        assertTrue(sessions.authenticated(next));
+        assertFalse(sessions.authenticated(next));
+    }
+
+    @Test
     void aCodeStopsWorkingOnceTheSessionLogsInOrEnds() {
         Sessions sessions = new Sessions();
         Sessions.Session first = start(sessions, "Steve");
@@ -80,7 +94,7 @@ class SessionsTest {
         assertFalse(sessions.locked(first.player()));
 
         Sessions.Session second = start(sessions, "Alex");
-        sessions.end(second.player());
+        sessions.end(second);
         assertTrue(sessions.byCode(second.code()).isEmpty());
     }
 
@@ -90,8 +104,9 @@ class SessionsTest {
         Set<String> codes = new HashSet<>();
         for (int i = 0; i < 200; i++) {
             String name = "Player" + i;
-            codes.add(start(sessions, name).code());
-            sessions.end(Usernames.offlineId(name));
+            Sessions.Session session = start(sessions, name);
+            codes.add(session.code());
+            sessions.end(session);
         }
         assertEquals(200, codes.size());
     }
@@ -129,6 +144,7 @@ class SessionsTest {
         assertTrue(session.greet());
         assertFalse(session.greet());
 
+        sessions.end(session);
         sessions.expect(steve, HOME, "203.0.113.7/32", false, 0);
         Sessions.Session asked = sessions.start(steve.playerId(), "Steve", HOME, false, 1).orElseThrow();
         assertFalse(asked.authenticated());

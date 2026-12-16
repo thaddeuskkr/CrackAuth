@@ -8,7 +8,6 @@ import com.velocitypowered.api.plugin.Dependency;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
-import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.crackauth.common.AuthFrame;
 import dev.tkkr.crackauth.common.Secrets;
@@ -42,6 +41,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -121,7 +121,7 @@ public final class CrackAuthPlugin {
         attempts = new RateLimiter(settings.join().attemptsPerMinute());
 
         try {
-            bridge = new BackendBridge(new AuthFrame(Secrets.load(dataDirectory.resolve("secret.txt"))));
+            bridge = new BackendBridge(this, new AuthFrame(Secrets.load(dataDirectory.resolve("secret.txt"))));
         } catch (Exception e) {
             logger.error("CrackAuth refuses cracked logins: {} The backend needs the same secret to let players in.",
                     e.getMessage());
@@ -301,11 +301,20 @@ public final class CrackAuthPlugin {
     }
 
     /** Lets a locked player play: tells the backend and LuckPerms, greets them and records the login. */
-    public void completeLogin(Player player, Sessions.Session session, String messageKey, String how) {
-        if (session.authenticated()) {
-            return;
+    public boolean completeLogin(Player player, Sessions.Session session, String messageKey, String how) {
+        try {
+            if (store.findById(session.accountId()).filter(session::matches).isEmpty()) {
+                player.disconnect(messages.render("disconnect.not-authorized"));
+                return false;
+            }
+        } catch (StoreException e) {
+            logger.warn("Couldn't confirm CrackAuth account {}", session.accountId(), e);
+            player.disconnect(messages.render("disconnect.error"));
+            return false;
         }
-        sessions.authenticated(session);
+        if (!player.isActive() || !sessions.authenticated(session)) {
+            return false;
+        }
         authenticated(player);
         player.sendMessage(messages.reply(messageKey, Map.of("name", player.getUsername())));
         logger.info("{} logged in to CrackAuth with {}", player.getUsername(), how);
@@ -318,12 +327,14 @@ public final class CrackAuthPlugin {
                 if (!remember.isZero()) {
                     // Joins from this network can skip the login until then. Only a real login sets this, so
                     // skipping never extends it.
-                    store.rememberLogin(session.accountId(), session.address(), now + remember.toMillis(), now);
+                    store.rememberLogin(session.accountId(), session.authVersion(), session.address(),
+                            now + remember.toMillis(), now);
                 }
             } catch (StoreException e) {
                 logger.warn("CrackAuth couldn't record {}'s login: {}", player.getUsername(), e.getMessage());
             }
         });
+        return true;
     }
 
     /** Completes once the player has left the proxy, or after three seconds. */
@@ -409,24 +420,18 @@ public final class CrackAuthPlugin {
         return ready && migrated;
     }
 
+    public void signOutPlayer(UUID playerId) {
+        proxy.getPlayer(playerId).filter(this::cracked)
+                .ifPresent(player -> player.disconnect(messages.render("disconnect.signed-out")));
+    }
+
     /** Marks a player logged in: tells the backend and LuckPerms. */
     public void authenticated(Player player) {
         // A limbo server has no mod to tell; the next server asks when they arrive.
-        boolean modded = player.getCurrentServer()
-                .map(server -> settings.crackedServer(server.getServerInfo().getName())).orElse(false);
-        if (bridge != null && modded && !bridge.sendAuthenticated(player)) {
-            logger.warn("Couldn't tell the backend that {} logged in; they stay frozen until they reconnect",
-                    player.getUsername());
+        if (bridge != null) {
+            player.getCurrentServer().ifPresent(bridge::sendAuthenticated);
         }
         contexts.update(player);
-    }
-
-    /** Answers a backend that asked about a player who has already logged in. */
-    void answerBackend(ServerConnection connection) {
-        if (bridge != null && !bridge.sendAuthenticated(connection)) {
-            logger.warn("Couldn't tell {} that {} logged in", connection.getServerInfo().getName(),
-                    connection.getPlayer().getUsername());
-        }
     }
 
     void contextsChanged(Player player) {

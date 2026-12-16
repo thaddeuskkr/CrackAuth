@@ -261,13 +261,6 @@ public final class AdminCommand {
                 Map.of("name", name));
         plugin.logger().info("{} set CrackAuth account {} to {}", actor, name, status);
         if (status != Account.Status.ACTIVE) {
-            plugin.store().find(Usernames.key(name)).ifPresent(account -> {
-                try {
-                    plugin.store().endWebSessions(account.id(), null);
-                } catch (StoreException e) {
-                    plugin.logger().warn("Couldn't sign {}'s browsers out: {}", name, e.getMessage());
-                }
-            });
             disconnect(plugin, name);
         }
     }
@@ -440,12 +433,15 @@ public final class AdminCommand {
             return;
         }
         String password = plugin.settings().passwordPolicy().generate(RANDOM);
-        plugin.store().setPassword(found.get().id(), plugin.hasher().hash(password));
-        plugin.store().endWebSessions(found.get().id(), null);
+        if (!plugin.store().setPassword(found.get().id(), plugin.hasher().hash(password))) {
+            reply(plugin, source, "crackauth.no-account", Map.of("name", name));
+            return;
+        }
         reply(plugin, source, "crackauth.password-reset", Map.of("name", found.get().username()), Map.of(
                 "password", Component.text(password).clickEvent(ClickEvent.copyToClipboard(password))));
         plugin.logger().info("{} reset the CrackAuth password of {}", actor(source), found.get().username());
-        disconnect(plugin, found.get().username());
+        plugin.proxy().getPlayer(found.get().playerId()).filter(plugin::cracked)
+                .ifPresent(player -> player.disconnect(plugin.messages().render("disconnect.password-reset")));
     }
 
     private static void signOut(CrackAuthPlugin plugin, CommandSource source, String name) throws StoreException {
@@ -454,8 +450,10 @@ public final class AdminCommand {
             reply(plugin, source, "crackauth.no-account", Map.of("name", name));
             return;
         }
-        int count = plugin.store().endWebSessions(found.get().id(), null);
-        int forgotten = plugin.store().forgetLogins(found.get().id());
+        var revoked = plugin.store().revokeAccess(found.get().id());
+        plugin.signOutPlayer(found.get().playerId());
+        int count = revoked.browsers();
+        int forgotten = revoked.remembered();
         reply(plugin, source, "crackauth.signed-out",
                 Map.of("name", found.get().username(), "count", Integer.toString(count)),
                 Map.of("forgotten", forgotten == 0 ? Component.empty() : plugin.messages()

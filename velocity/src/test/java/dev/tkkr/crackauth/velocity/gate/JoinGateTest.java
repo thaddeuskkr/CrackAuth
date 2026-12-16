@@ -52,7 +52,7 @@ class JoinGateTest {
     }
 
     private void grant(long id, InetAddress from) throws Exception {
-        store.createGrant(id, AddressPrefix.canonical(from), System.currentTimeMillis() + 60_000, 0);
+        store.createGrant(id, 0, AddressPrefix.canonical(from), System.currentTimeMillis() + 60_000, 0);
     }
 
     private JoinGate.Decision decide(String host, String name, InetAddress from) throws Exception {
@@ -243,7 +243,7 @@ class JoinGateTest {
         grant(id, HOME);
         assertFalse(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)).remembered());
 
-        store.rememberLogin(id, AddressPrefix.canonical(HOME), System.currentTimeMillis() + 60_000, 0);
+        store.rememberLogin(id, 0, AddressPrefix.canonical(HOME), System.currentTimeMillis() + 60_000, 0);
         grant(id, HOME);
         assertTrue(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)).remembered());
         // It never replaces the web grant: without one the join is still refused.

@@ -11,6 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AuthFrameTest {
+    @Test
+    void rotationIsExplicitAndRejectsShortKeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var file = dir.resolve("rotation.txt");
+        org.junit.jupiter.api.Assertions.assertNull(Secrets.rotationKey(file));
+        java.nio.file.Files.writeString(file, "short");
+        assertThrows(IllegalStateException.class, () -> Secrets.rotationKey(file));
+        byte[] key = "a".repeat(32).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(file, key);
+        byte[] frame = new AuthFrame(key).encode(AuthFrame.Type.AUTHENTICATED, PLAYER, NOW);
+        assertNotNull(Secrets.rotationKey(file).verify(frame, PLAYER, NOW).frame());
+    }
+
     private static final byte[] SECRET = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
     private static final UUID PLAYER = Usernames.offlineId("Steve");
     private static final long NOW = 1_800_000_000_000L;

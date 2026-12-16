@@ -42,8 +42,7 @@ final class BrowserApprovals implements Connections {
         if (found.isEmpty()) {
             return false;
         }
-        plugin.completeLogin(found.get().player, found.get().session, "login.approved", "their browser");
-        return true;
+        return plugin.completeLogin(found.get().player, found.get().session, "login.approved", "their browser");
     }
 
     @Override
@@ -56,6 +55,11 @@ final class BrowserApprovals implements Connections {
                 found.get().session.username(), found.get().session.network());
         found.get().player.disconnect(plugin.messages().render("disconnect.denied"));
         return true;
+    }
+
+    @Override
+    public void revoked(UUID playerId) {
+        plugin.signOutPlayer(playerId);
     }
 
     @Override

@@ -111,6 +111,19 @@ doing anything; without it, a server can't be listed.
 Install the mod only on servers in `servers`. It freezes every player with an offline-mode UUID until the proxy
 unfreezes them, so on a server reached any other way it would freeze everyone without a Minecraft account.
 
+Update every backend mod before the proxy. The proxy tries delivery up to three times, one second apart.
+If it logs a missing acknowledgement, check the mod version, shared secret and system clocks. Older mods
+can unlock players but cannot acknowledge delivery.
+
+#### Rotating the shared secret
+
+1. Keep the current secret in place. Put the new secret in `config/crackauth-rotation.txt` on each backend
+   and restart the backends one at a time. Both secrets now work on those servers.
+2. Switch the proxy to the new secret and restart it.
+3. Set each backend's primary secret to the new value, remove the rotation file and restart each backend.
+   Confirm the second-secret warning is gone. Keep the overlap short. If a key has leaked, replace it
+   immediately across the network without an overlap.
+
 ### 3. The website
 
 The website is built into the Velocity plugin and listens on `127.0.0.1:8765` by default (`web.bind`, `web.port`).
@@ -239,13 +252,23 @@ To stop other players teleporting to servers only cracked players use with Moonb
 | `/crackauth delete <name>` | Deletes an account. |
 | `/crackauth info <name>` | Shows status, UUID, sign-up and last login. |
 | `/crackauth resetpassword <name>` | Sets and shows a new random password and signs the player out everywhere. |
-| `/crackauth signout <name>` | Signs every browser out and forgets remembered logins. |
+| `/crackauth signout <name>` | Disconnects the player, signs every browser out and clears remembered logins and join grants. |
 | `/crackauth rename <name> <new name>` | Renames an account; the player keeps their UUID and data. |
 | `/crackauth protect <name>` / `unprotect <name>` | Reserves a name for Minecraft accounts, or releases it. |
 | `/crackauth policy` | Shows the password policy. |
 | `/crackauth reload` | Reloads `config.yml` and `messages.yml`. |
 
 Players use `/login <password>` (alias `/l`) when password login is on.
+
+## Account security
+
+**Sign out** ends one browser session. **Sign out everywhere**, bans, deletions and password resets
+disconnect the game on this proxy and clear all browser sessions, remembered logins and join grants.
+Changing a password on the website does the same but keeps the current browser signed in. Unbanning
+an account does not restore old access. Automatic password hash upgrades leave sessions alone.
+
+The proxy log records website sign-ins, account changes, join authorizations, approval decisions and
+sign-outs with their result codes. Restrict access to those logs and set a retention period.
 
 ## Things to keep in mind
 
@@ -263,9 +286,18 @@ Players use `/login <password>` (alias `/l`) when password login is on.
 You can manage accounts from your own site by writing to CrackAuth's database tables directly. Times are
 milliseconds since the epoch; tables use the prefix `crackauth_` by default.
 
+Back up your database before upgrading. Schema 4 adds a counter and a table automatically. Existing UUIDs
+stay unchanged. Deletions before this upgrade cannot be reconstructed. If you have older deleted players'
+UUIDs, reserve them before accepting new registrations.
+
+- **`crackauth_retired_players`**: `player_id` (UUID, primary key). Never assign a retired ID to a new account.
+  On deletion insert the old ID in this table in the same transaction that removes the account.
 - **`crackauth_accounts`**: `player_id` (UUID, unique, never changes), `username` (exact case), `username_key`
   (lowercase, unique), `password_hash`, `status` (`ACTIVE` or `DISABLED`), `created_at`; optional
-  `created_address` and `invite_id`. CrackAuth fills `last_login_at` and `last_login_address`.
+  `created_address` and `invite_id`. Set `player_id` explicitly on new accounts. Leave `auth_version` at
+  its default of zero. When revoking access, increment it and clear that account's grants, remembered logins
+  and browser sessions in the same transaction. Use the proxy commands to disconnect active players.
+  CrackAuth fills `last_login_at` and `last_login_address`.
 - **`crackauth_join_grants`**: `account_id`, `address` (4 bytes for IPv4, 16 for IPv6; store IPv4-mapped IPv6 as 4
   bytes), `created_at`, `expires_at`. Leave `used_at` NULL.
 - **`crackauth_remembered_logins`**: `account_id`, `address`, `created_at`, `expires_at`. Delete an account's rows

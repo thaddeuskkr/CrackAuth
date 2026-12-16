@@ -6,7 +6,7 @@ type AccountState = {
   /** undefined while checking, null when signed out. */
   account: Account | null | undefined
   setAccount: (account: Account | null) => void
-  signOut: (everywhere?: boolean) => Promise<string>
+  signOut: (everywhere?: boolean) => Promise<{ ok: boolean; message: string }>
 }
 
 const AccountContext = createContext<AccountState | null>(null)
@@ -20,8 +20,8 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async (everywhere?: boolean) => {
     const result = await api(everywhere ? "signout-all" : "signout", {})
-    setAccount(null)
-    return result.message
+    if (result.ok || result.status === 401) setAccount(null)
+    return { ok: result.ok, message: result.message }
   }, [])
 
   return <AccountContext.Provider value={{ account, setAccount, signOut }}>{children}</AccountContext.Provider>

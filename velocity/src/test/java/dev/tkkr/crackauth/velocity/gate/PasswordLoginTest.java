@@ -51,7 +51,7 @@ class PasswordLoginTest {
 
     @Test
     void lockoutsCarryAcrossConnections() throws Exception {
-        session("Steve", "correct horse", Account.Status.ACTIVE);
+        sessions.end(session("Steve", "correct horse", Account.Status.ACTIVE));
         for (int i = 0; i < 5; i++) {
             lockouts.fail("steve", "203.0.113.7/32", 10);
         }
@@ -73,7 +73,8 @@ class PasswordLoginTest {
     @Test
     void upgradesOldHashesAfterALogin() throws Exception {
         Sessions.Session session = session("Steve", "correct horse", Account.Status.ACTIVE);
-        store.setPassword(session.accountId(), new PasswordHasher(9000, 1, 1).hash("correct horse"));
+        assertTrue(store.rehash(store.findById(session.accountId()).orElseThrow(),
+                new PasswordHasher(9000, 1, 1).hash("correct horse")));
 
         assertInstanceOf(PasswordLogin.Success.class, login.attempt(session, "correct horse", 10));
         assertFalse(hasher.needsRehash(store.find("steve").orElseThrow().passwordHash()));

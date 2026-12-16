@@ -14,7 +14,7 @@ import { useAccount } from "@/lib/account"
 import { navigate } from "@/lib/router"
 
 /** The signed-in account's name, opening a menu to change the password or sign out. */
-export function AccountMenu({ onNotice }: { onNotice: (message: string) => void }) {
+export function AccountMenu({ onNotice }: { onNotice: (result: { ok: boolean; message: string }) => void }) {
   const { account, signOut } = useAccount()
   const [open, setOpen] = useState(false)
   if (!account) return null

@@ -16,7 +16,8 @@ public record Account(
         String createdAddress,
         Long inviteId,
         Long lastLoginAt,
-        String lastLoginAddress
+        String lastLoginAddress,
+        long authVersion
 ) {
     public enum Status {
         /** May join. */

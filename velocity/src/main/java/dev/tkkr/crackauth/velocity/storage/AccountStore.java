@@ -47,14 +47,25 @@ public interface AccountStore extends AutoCloseable {
     RenameResult rename(long accountId, String username) throws StoreException;
 
     /** Replaces the password hash, revokes the account's outstanding join grants and forgets its remembered logins. */
-    boolean setPassword(long accountId, String passwordHash) throws StoreException;
+    default boolean setPassword(long accountId, String passwordHash) throws StoreException {
+        return changePassword(accountId, passwordHash, null, null) != null;
+    }
+
+    record Revoked(int browsers, int remembered) {}
+
+    /** Returns null for a missing account or stale credential version. */
+    Revoked changePassword(long id, String hash, Long version, Long keepSession) throws StoreException;
+
+    boolean rehash(Account account, String hash) throws StoreException;
+
+    Revoked revokeAccess(long id) throws StoreException;
 
     boolean delete(String usernameKey) throws StoreException;
 
     void recordLogin(long accountId, String address, long now) throws StoreException;
 
     /** Authorizes joins for the account from {@code address} until {@code expiresAt}. */
-    void createGrant(long accountId, byte[] address, long expiresAt, long now) throws StoreException;
+    void createGrant(long accountId, long version, byte[] address, long expiresAt, long now) throws StoreException;
 
     /**
      * Spends one unexpired, unused grant for the account whose address {@code matches} the connecting address,
@@ -67,7 +78,7 @@ public interface AccountStore extends AutoCloseable {
      * Remembers that the account logged in, in game, from {@code address} until {@code expiresAt}, so joins from the
      * same network can skip the login until then.
      */
-    void rememberLogin(long accountId, byte[] address, long expiresAt, long now) throws StoreException;
+    void rememberLogin(long accountId, long version, byte[] address, long expiresAt, long now) throws StoreException;
 
     /** Whether the account logged in, in game, from an address that {@code matches} this one, and that is remembered. */
     boolean loginRemembered(long accountId, byte[] address, BiPredicate<byte[], byte[]> matches, long now)
@@ -77,7 +88,7 @@ public interface AccountStore extends AutoCloseable {
     int forgetLogins(long accountId) throws StoreException;
 
     /** Signs a browser in: stores the hash of its cookie token and returns the session's id. */
-    long createWebSession(String tokenHash, long accountId, long expiresAt, boolean persistent, String address,
+    long createWebSession(String tokenHash, long accountId, long version, long expiresAt, boolean persistent, String address,
                           String userAgent, long now) throws StoreException;
 
     /** The unexpired session with this token hash, with its account. */

@@ -137,10 +137,14 @@ public final class WebAccounts {
             }
         }
         String address = text(client);
-        return switch (store.create(username, hasher.hash(password), address, InviteTokens.hash(token), now)) {
+        String hash = hasher.hash(password);
+        return switch (store.create(username, hash, address, InviteTokens.hash(token), now)) {
             case CREATED -> {
                 Account account = store.find(Usernames.key(username)).orElseThrow(
                         () -> new StoreException("The new account disappeared", null));
+                if (!account.passwordHash().equals(hash) || account.authVersion() != 0) {
+                    yield Outcome.error(409, "Account changed. Please sign in again.");
+                }
                 yield Outcome.ok("Account created.", account(account, now))
                         .withSession(startSession(account, remember, address, userAgent, now));
             }
@@ -207,8 +211,10 @@ public final class WebAccounts {
         if (session == null) {
             return Outcome.error(401, SIGNED_OUT).signingOut();
         }
-        int count = store.endWebSessions(session.account().id(), null);
-        int forgotten = store.forgetLogins(session.account().id());
+        AccountStore.Revoked revoked = store.revokeAccess(session.account().id());
+        connections.revoked(session.account().playerId());
+        int count = revoked.browsers();
+        int forgotten = revoked.remembered();
         return Outcome.ok("Signed out of " + count + (count == 1 ? " browser" : " browsers")
                         + (forgotten > 0 ? ". Your next join will need approval again." : "."), Map.of())
                 .signingOut();
@@ -232,7 +238,7 @@ public final class WebAccounts {
         }
         byte[] address = AddressPrefix.canonical(client);
         long expiresAt = now + join.grantLifetime().toMillis();
-        store.createGrant(account.id(), address, expiresAt, now);
+        store.createGrant(account.id(), account.authVersion(), address, expiresAt, now);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("username", account.username());
         data.put("address", AddressPrefix.fromBytes(address).getHostAddress());
@@ -310,8 +316,16 @@ public final class WebAccounts {
         if (problem != null) {
             return Outcome.error(problem);
         }
-        store.setPassword(checked.account.id(), hasher.hash(next));
-        int others = store.endWebSessions(checked.account.id(), session.id());
+        if (checked.account.id() != session.account().id()) {
+            return Outcome.error(401, SIGNED_OUT).signingOut();
+        }
+        AccountStore.Revoked revoked = store.changePassword(checked.account.id(), hasher.hash(next),
+                session.account().authVersion(), session.id());
+        if (revoked == null) {
+            return Outcome.error(401, SIGNED_OUT).signingOut();
+        }
+        connections.revoked(session.account().playerId());
+        int others = revoked.browsers();
         return Outcome.ok("Password changed. Join authorizations and remembered logins from before the change no "
                 + "longer work"
                 + (others > 0 ? ", and " + others + (others == 1 ? " other browser was" : " other browsers were")
@@ -336,6 +350,9 @@ public final class WebAccounts {
         if (checked.error != null) {
             return checked.error.status() == 401
                     ? Outcome.error(401, "Your password is wrong.") : checked.error;
+        }
+        if (checked.account.id() != account.id() || checked.account.authVersion() != account.authVersion()) {
+            return Outcome.error(401, SIGNED_OUT).signingOut();
         }
         String old = checked.account.username();
         AccountRenamer.Result result = renamer.rename(checked.account, username == null ? "" : username, now);
@@ -384,7 +401,8 @@ public final class WebAccounts {
         Settings.Web web = settings.get().web();
         String token = InviteTokens.generate();
         long expiresAt = now + (remember ? web.rememberFor() : web.sessionFor()).toMillis();
-        store.createWebSession(InviteTokens.hash(token), account.id(), expiresAt, remember, address, userAgent, now);
+        store.createWebSession(InviteTokens.hash(token), account.id(), account.authVersion(), expiresAt, remember,
+                address, userAgent, now);
         return new NewSession(token, remember, expiresAt);
     }
 
@@ -447,8 +465,9 @@ public final class WebAccounts {
         }
         lockouts.succeed(key, network);
         Account account = found.get();
-        if (hasher.needsRehash(account.passwordHash())) {
-            store.setPassword(account.id(), hasher.hash(password));
+        if (account.status() == Account.Status.ACTIVE && hasher.needsRehash(account.passwordHash())
+                && !store.rehash(account, hasher.hash(password))) {
+            return new Checked(null, Outcome.error(409, "Account changed. Please sign in again."));
         }
         return switch (account.status()) {
             case ACTIVE -> new Checked(account, null);

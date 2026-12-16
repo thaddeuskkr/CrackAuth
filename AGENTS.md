@@ -72,7 +72,12 @@ These are invariants; don't weaken them.
   turned off. Premium names seen on join are recorded in `protected_names`.
 - The proxy unfreezes a player by sending the backend an `AuthFrame`: HMAC-SHA256 with the shared secret, expires
   after 30 seconds, single use (`NonceCache`). The proxy drops any client message on the frame channel. A missing or
-  wrong secret means nobody is unfrozen. The backend still requires modern forwarding.
+  wrong secret means nobody is unfrozen. The backend still requires modern forwarding. During rotation only,
+  backends also accept a second key from `config/crackauth-rotation.txt` with the same nonce cache.
+  HELLO (1) requests state. ACK (2) only stops retries after unlock on the same backend connection.
+  FrameDelivery sends the same signed bytes up to three times. Never use an ACK to authorize a player.
+- A session belongs to one Velocity Player instance. Confirm account ID, UUID, name, status and auth_version
+  before accepting a pending login or completing a challenge. Only the owning disconnect may end the session.
 - Cracked players only ever reach the servers in `servers` and `limbo-servers` (`ProxyListener`): the initial server
   comes from their hostname's `forced-hosts` entry, switches elsewhere are denied, and a kick falls back through the
   hostname's servers, then `servers`, then `limbo-servers`, skipping any that kicked them in the last minute, never
@@ -115,6 +120,13 @@ These are invariants; don't weaken them.
 Tables use the configured prefix (default `crackauth_`); times are epoch milliseconds. The schema is a public
 contract for admins running their own sign-up site (documented in `README.md`), so treat changes as breaking.
 
+- Schema 4 adds `accounts.auth_version` and `retired_players(player_id)`. Reserve player IDs on deletion and
+  check both live and retired IDs on allocation. Earlier deletions are unknowable without external records.
+- Lock the account row for issuance and revocation. Reject stale auth_version on delayed writes. Bans, deletes,
+  password resets and global sign-outs clear grants, remembered logins and browser sessions atomically.
+  Website password changes retain only the requesting browser. Disconnect the local game on revocation.
+  Hash upgrades compare the old hash under lock and leave access intact.
+- Web audit logs use server-selected actions, account identity and status only. Never log request bodies.
 - Addresses are 4 bytes (IPv4) or 16 bytes (IPv6); IPv4-mapped IPv6 is stored as 4 bytes.
 - `status` other than `ACTIVE` counts as disabled.
 - Password hashes are PHC strings. CrackAuth writes Argon2id; it accepts Argon2i/d and bcrypt and rehashes them (and

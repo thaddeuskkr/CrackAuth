@@ -20,8 +20,8 @@ import java.util.function.Predicate;
 
 /** {@link AccountStore} on MariaDB or MySQL. The SQL also runs on H2 in MariaDB mode, which the tests use. */
 public final class SqlAccountStore implements AccountStore {
-    /** 2 added accounts.player_id; 3 added the remembered_logins table. */
-    private static final int SCHEMA_VERSION = 3;
+    /** 2 added accounts.player_id; 3 added remembered logins; 4 reserves retired UUIDs and versions access. */
+    private static final int SCHEMA_VERSION = 4;
     /** The most remembered logins one account keeps; the oldest go first. */
     private static final int REMEMBERED_PER_ACCOUNT = 20;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -35,6 +35,7 @@ public final class SqlAccountStore implements AccountStore {
     private final String webSessions;
     private final String protectedNames;
     private final String remembered;
+    private final String retired;
 
     public SqlAccountStore(DataSource source, AutoCloseable closer, String tablePrefix) {
         this.source = source;
@@ -45,6 +46,7 @@ public final class SqlAccountStore implements AccountStore {
         this.schema = tablePrefix + "schema";
         this.webSessions = tablePrefix + "web_sessions";
         this.protectedNames = tablePrefix + "protected_names";
+        this.retired = tablePrefix + "retired_players";
         this.remembered = tablePrefix + "remembered_logins";
     }
 
@@ -56,6 +58,7 @@ public final class SqlAccountStore implements AccountStore {
                 statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + accounts + " ("
                         + "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, "
                         + "player_id CHAR(36) NULL, "
+                        + "auth_version BIGINT NOT NULL DEFAULT 0, "
                         + "username VARCHAR(16) NOT NULL, "
                         + "username_key VARCHAR(16) NOT NULL, "
                         + "password_hash VARCHAR(255) NOT NULL, "
@@ -120,6 +123,12 @@ public final class SqlAccountStore implements AccountStore {
                     statement.executeUpdate("ALTER TABLE " + accounts + " ADD COLUMN player_id CHAR(36) NULL");
                     statement.executeUpdate("ALTER TABLE " + accounts + " ADD CONSTRAINT " + accounts
                             + "_player UNIQUE (player_id)");
+                }
+            }
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + retired + " (player_id CHAR(36) PRIMARY KEY)");
+                if (!hasColumn(connection, accounts, "auth_version")) {
+                    statement.executeUpdate("ALTER TABLE " + accounts + " ADD COLUMN auth_version BIGINT NOT NULL DEFAULT 0");
                 }
             }
             fillPlayerIds(connection);
@@ -304,14 +313,32 @@ public final class SqlAccountStore implements AccountStore {
 
     @Override
     public boolean setStatus(String usernameKey, Account.Status status) throws StoreException {
-        return run("change an account's status", connection -> {
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE " + accounts + " SET status = ? WHERE username_key = ?")) {
-                statement.setString(1, status.name());
-                statement.setString(2, usernameKey);
-                return statement.executeUpdate() == 1;
+        return transaction("change an account's status", connection -> {
+            Account account = lockAccount(connection, usernameKey);
+            if (account == null) {
+                return false;
             }
-        });
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE " + accounts + " SET status = ? WHERE id = ?")) {
+                statement.setString(1, status.name());
+                statement.setLong(2, account.id());
+                statement.executeUpdate();
+            }
+            if (status != Account.Status.ACTIVE || account.status() != Account.Status.ACTIVE) {
+                revoke(connection, account.id(), null);
+            }
+            return true;
+        }, changed -> changed);
+    }
+
+    private Account lockAccount(Connection connection, String key) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT * FROM " + accounts + " WHERE username_key = ? FOR UPDATE")) {
+            query.setString(1, key);
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next() ? account(rows) : null;
+            }
+        }
     }
 
     @Override
@@ -333,53 +360,99 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     @Override
-    public boolean setPassword(long accountId, String passwordHash) throws StoreException {
+    public Revoked changePassword(long id, String hash, Long version, Long keepSession) throws StoreException {
         return transaction("change a password", connection -> {
-            boolean changed;
+            try (PreparedStatement update = connection.prepareStatement("UPDATE " + accounts
+                    + " SET password_hash = ? WHERE id = ?" + (version == null ? "" : " AND auth_version = ?"))) {
+                update.setString(1, hash);
+                update.setLong(2, id);
+                if (version != null) {
+                    update.setLong(3, version);
+                }
+                if (update.executeUpdate() != 1) {
+                    return null;
+                }
+            }
+            return revoke(connection, id, keepSession);
+        }, changed -> changed != null);
+    }
+
+    @Override
+    public boolean rehash(Account account, String hash) throws StoreException {
+        return transaction("upgrade a password hash", connection -> {
+            Account current = lockAccount(connection, Usernames.key(account.username()));
+            if (current == null || current.id() != account.id() || current.status() != Account.Status.ACTIVE
+                    || current.authVersion() != account.authVersion()
+                    || !current.passwordHash().equals(account.passwordHash())) {
+                return false;
+            }
             try (PreparedStatement update = connection.prepareStatement(
                     "UPDATE " + accounts + " SET password_hash = ? WHERE id = ?")) {
-                update.setString(1, passwordHash);
-                update.setLong(2, accountId);
-                changed = update.executeUpdate() == 1;
+                update.setString(1, hash);
+                update.setLong(2, account.id());
+                return update.executeUpdate() == 1;
             }
-            try (PreparedStatement revoke = connection.prepareStatement(
-                    "DELETE FROM " + grants + " WHERE account_id = ?")) {
-                revoke.setLong(1, accountId);
-                revoke.executeUpdate();
+        }, changed -> changed);
+    }
+
+    @Override
+    public Revoked revokeAccess(long id) throws StoreException {
+        return transaction("revoke access", connection -> revoke(connection, id, null), ignored -> true);
+    }
+
+    private Revoked revoke(Connection connection, long id, Long keepSession) throws SQLException {
+        try (PreparedStatement bump = connection.prepareStatement(
+                "UPDATE " + accounts + " SET auth_version = auth_version + 1 WHERE id = ?")) {
+            bump.setLong(1, id);
+            bump.executeUpdate();
+        }
+        clear(connection, grants, id, null);
+        int forgotten = clear(connection, remembered, id, null);
+        return new Revoked(clear(connection, webSessions, id, keepSession), forgotten);
+    }
+
+    private int clear(Connection connection, String table, long id, Long keepSession) throws SQLException {
+        try (PreparedStatement delete = connection.prepareStatement("DELETE FROM " + table
+                + " WHERE account_id = ?" + (keepSession == null ? "" : " AND id <> ?"))) {
+            delete.setLong(1, id);
+            if (keepSession != null) {
+                delete.setLong(2, keepSession);
             }
-            try (PreparedStatement forget = connection.prepareStatement(
-                    "DELETE FROM " + remembered + " WHERE account_id = ?")) {
-                forget.setLong(1, accountId);
-                forget.executeUpdate();
+            return delete.executeUpdate();
+        }
+    }
+
+    // Serialize issuance with revocation, including delayed writes from the proxy's worker pool.
+    private void requireCurrent(Connection connection, long id, long version) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT auth_version, status FROM " + accounts + " WHERE id = ? FOR UPDATE")) {
+            query.setLong(1, id);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next() || rows.getLong(1) != version || status(rows.getString(2)) != Account.Status.ACTIVE) {
+                    throw new SQLException("Account access changed during authorization");
+                }
             }
-            return changed;
-        }, changed -> true);
+        }
     }
 
     @Override
     public boolean delete(String usernameKey) throws StoreException {
         return transaction("delete an account", connection -> {
-            try (PreparedStatement revoke = connection.prepareStatement("DELETE FROM " + grants
-                    + " WHERE account_id IN (SELECT id FROM " + accounts + " WHERE username_key = ?)")) {
-                revoke.setString(1, usernameKey);
-                revoke.executeUpdate();
+            Account account = lockAccount(connection, usernameKey);
+            if (account == null) {
+                return false;
             }
-            try (PreparedStatement forget = connection.prepareStatement("DELETE FROM " + remembered
-                    + " WHERE account_id IN (SELECT id FROM " + accounts + " WHERE username_key = ?)")) {
-                forget.setString(1, usernameKey);
-                forget.executeUpdate();
+            try (PreparedStatement reserve = connection.prepareStatement(
+                    "INSERT INTO " + retired + " (player_id) VALUES (?)")) {
+                reserve.setString(1, account.playerId().toString());
+                reserve.executeUpdate();
             }
-            try (PreparedStatement signOut = connection.prepareStatement("DELETE FROM " + webSessions
-                    + " WHERE account_id IN (SELECT id FROM " + accounts + " WHERE username_key = ?)")) {
-                signOut.setString(1, usernameKey);
-                signOut.executeUpdate();
-            }
-            try (PreparedStatement delete = connection.prepareStatement(
-                    "DELETE FROM " + accounts + " WHERE username_key = ?")) {
-                delete.setString(1, usernameKey);
+            revoke(connection, account.id(), null);
+            try (PreparedStatement delete = connection.prepareStatement("DELETE FROM " + accounts + " WHERE id = ?")) {
+                delete.setLong(1, account.id());
                 return delete.executeUpdate() == 1;
             }
-        }, deleted -> true);
+        }, deleted -> deleted);
     }
 
     @Override
@@ -397,8 +470,9 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     @Override
-    public void createGrant(long accountId, byte[] address, long expiresAt, long now) throws StoreException {
+    public void createGrant(long accountId, long version, byte[] address, long expiresAt, long now) throws StoreException {
         transaction("authorize a join", connection -> {
+            requireCurrent(connection, accountId, version);
             try (PreparedStatement cleanup = connection.prepareStatement("DELETE FROM " + grants
                     + " WHERE account_id = ? AND (expires_at <= ? OR used_at IS NOT NULL)")) {
                 cleanup.setLong(1, accountId);
@@ -450,8 +524,9 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     @Override
-    public void rememberLogin(long accountId, byte[] address, long expiresAt, long now) throws StoreException {
+    public void rememberLogin(long accountId, long version, byte[] address, long expiresAt, long now) throws StoreException {
         transaction("remember a login", connection -> {
+            requireCurrent(connection, accountId, version);
             List<Long> kept = new ArrayList<>();
             try (PreparedStatement select = connection.prepareStatement("SELECT id, address FROM " + remembered
                     + " WHERE account_id = ? AND expires_at > ? ORDER BY id DESC")) {
@@ -522,9 +597,10 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     @Override
-    public long createWebSession(String tokenHash, long accountId, long expiresAt, boolean persistent, String address,
+    public long createWebSession(String tokenHash, long accountId, long version, long expiresAt, boolean persistent, String address,
                                  String userAgent, long now) throws StoreException {
-        return run("sign a browser in", connection -> {
+        return transaction("sign a browser in", connection -> {
+            requireCurrent(connection, accountId, version);
             try (PreparedStatement statement = connection.prepareStatement("INSERT INTO " + webSessions
                     + " (token_hash, account_id, created_at, last_seen_at, expires_at, persistent, address, user_agent)"
                     + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS)) {
@@ -545,7 +621,7 @@ public final class SqlAccountStore implements AccountStore {
                     return keys.getLong(1);
                 }
             }
-        });
+        }, ignored -> true);
     }
 
     @Override
@@ -707,11 +783,15 @@ public final class SqlAccountStore implements AccountStore {
         }
     }
 
-    private static boolean hasColumn(Connection connection, String table, String column) {
-        try (Statement statement = connection.createStatement()) {
-            statement.executeQuery("SELECT " + column + " FROM " + table + " WHERE 1 = 0").close();
-            return true;
-        } catch (SQLException e) {
+    private static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT * FROM " + table + " WHERE 1 = 0")) {
+            var metadata = rows.getMetaData();
+            for (int index = 1; index <= metadata.getColumnCount(); index++) {
+                if (column.equalsIgnoreCase(metadata.getColumnName(index))) {
+                    return true;
+                }
+            }
             return false;
         }
     }
@@ -742,8 +822,10 @@ public final class SqlAccountStore implements AccountStore {
 
     private boolean playerIdTaken(Connection connection, UUID playerId) throws SQLException {
         try (PreparedStatement select = connection.prepareStatement(
-                "SELECT 1 FROM " + accounts + " WHERE player_id = ?")) {
+                "SELECT 1 FROM " + accounts + " WHERE player_id = ? UNION ALL SELECT 1 FROM " + retired
+                        + " WHERE player_id = ?")) {
             select.setString(1, playerId.toString());
+            select.setString(2, playerId.toString());
             try (ResultSet rows = select.executeQuery()) {
                 return rows.next();
             }
@@ -772,7 +854,7 @@ public final class SqlAccountStore implements AccountStore {
                 rows.getString("created_address"),
                 nullableLong(rows, "invite_id"),
                 nullableLong(rows, "last_login_at"),
-                rows.getString("last_login_address"));
+                rows.getString("last_login_address"), rows.getLong("auth_version"));
     }
 
     private static Invite invite(ResultSet rows) throws SQLException {

@@ -18,6 +18,9 @@ public interface Connections {
     /** Disconnects the connection, if it is still waiting and belongs to the account. Returns whether it did. */
     boolean deny(String code, long accountId);
 
+    /** Ends the local game connection after revoking all access. */
+    void revoked(UUID playerId);
+
     /** Disconnects the player with this id, if they're online, because their account now has another name. */
     void renamed(UUID playerId, String username);
 
@@ -36,6 +39,10 @@ public interface Connections {
         @Override
         public boolean deny(String code, long accountId) {
             return false;
+        }
+
+        @Override
+        public void revoked(UUID playerId) {
         }
 
         @Override
