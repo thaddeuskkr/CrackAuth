@@ -24,25 +24,55 @@ function readToken() {
 }
 
 export function InvitePage({ config }: { config: SiteConfig }) {
+  const { account, setAccount } = useAccount()
   const [token, setToken] = useState(readToken)
+  const [created, setCreated] = useState<string | null>(null)
   useEffect(() => {
-    const readLink = () => setToken(readToken())
+    const readLink = () => {
+      setCreated(null)
+      setToken(readToken())
+    }
     window.addEventListener("hashchange", readLink)
     return () => window.removeEventListener("hashchange", readLink)
   }, [])
-  return <InviteForm key={token} config={config} token={token} />
+  if (created && !token && account?.username === created) {
+    return (
+      <div className="grid gap-4">
+        <h1 className="font-heading font-wide text-2xl font-bold tracking-tight">Account created</h1>
+        <p className="leading-relaxed text-muted-foreground">
+          You're registered and signed in as <strong className="text-foreground">{created}</strong>. Join with
+          exactly that name, capitals included.
+        </p>
+        <Button size="lg" onClick={() => navigate("/")}>
+          {config.requireWebGrant ? "Authorize your first join" : "See how to join"}
+        </Button>
+      </div>
+    )
+  }
+
+  function registered(next: Account) {
+    setAccount(next)
+    if (readToken() !== token) return
+    window.history.replaceState(null, "", "/invite")
+    setToken("")
+    setCreated(next.username)
+  }
+
+  return <InviteForm key={token + ":" + (account?.username ?? "")} config={config} token={token} registered={registered} />
 }
 
-function InviteForm({ config, token }: { config: SiteConfig; token: string }) {
+function InviteForm({ config, token, registered }: {
+  config: SiteConfig
+  token: string
+  registered: (account: Account) => void
+}) {
   const [invite, setInvite] = useState<InviteState>(token ? { kind: "checking" } : { kind: "missing" })
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
   const [remember, setRemember] = useState(true)
-  const { setAccount } = useAccount()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [created, setCreated] = useState<string | null>(null)
   const rulesId = useId()
 
   useEffect(() => {
@@ -88,21 +118,6 @@ function InviteForm({ config, token }: { config: SiteConfig; token: string }) {
     )
   }
 
-  if (created) {
-    return (
-      <div className="grid gap-4">
-        <h1 className="font-heading font-wide text-2xl font-bold tracking-tight">Account created</h1>
-        <p className="leading-relaxed text-muted-foreground">
-          You're registered and signed in as <strong className="text-foreground">{created}</strong>. Join with
-          exactly that name, capitals included.
-        </p>
-        <Button size="lg" onClick={() => navigate("/")}>
-          {config.requireWebGrant ? "Authorize your first join" : "See how to join"}
-        </Button>
-      </div>
-    )
-  }
-
   const nameValid = NAME_PATTERN.test(username)
   const passwordOk = unmetRules(config.policy, username, password).size === 0
   const matches = password === confirm
@@ -116,12 +131,7 @@ function InviteForm({ config, token }: { config: SiteConfig; token: string }) {
     const result = await api<Account>("signup", { token, username, password, remember })
     setBusy(false)
     if (result.ok) {
-      setPassword("")
-      setConfirm("")
-      // The link is spent for this browser; drop the token from the address bar and history.
-      if (readToken() === token) window.history.replaceState(null, "", "/invite")
-      setCreated(result.data.username ?? username)
-      setAccount(result.data)
+      registered(result.data)
     } else if (result.status === 404) {
       setInvite({ kind: "invalid", message: result.message })
     } else {

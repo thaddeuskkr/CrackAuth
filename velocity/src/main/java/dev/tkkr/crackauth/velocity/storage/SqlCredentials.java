@@ -50,15 +50,7 @@ final class SqlCredentials implements Credentials {
                             || account.authVersion() != rows.getLong(2)) return false;
                 }
             }
-            try (var lock = connection.prepareStatement("SELECT expires_at FROM " + db.webSessions
-                    + " WHERE id = ? AND account_id = ? FOR UPDATE")) {
-                lock.setLong(1, session.id());
-                lock.setLong(2, account.id());
-                try (var rows = lock.executeQuery()) {
-                    if (!rows.next() || rows.getLong(1) <= System.currentTimeMillis()) return false;
-                }
-            }
-            return work.apply(connection);
+            return db.lockBrowser(connection, account.id(), session.id()) && work.apply(connection);
         }, changed -> changed);
     }
 

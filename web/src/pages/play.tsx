@@ -19,7 +19,7 @@ type Pass = {
 }
 
 export function PlayPage({ config }: { config: SiteConfig }) {
-  const { account } = useAccount()
+  const { account, setAccount } = useAccount()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pass, setPass] = useState<Pass | null>(null)
@@ -30,8 +30,10 @@ export function PlayPage({ config }: { config: SiteConfig }) {
         title="Sign in"
         description={
           config.requireWebGrant
-            ? "Sign in to authorize your joins and approve connections."
-            : "Sign in to approve your connections."
+            ? "Sign in to authorize your joins."
+            : config.loginMethods.includes("browser")
+              ? "Sign in to approve your connections."
+              : "Sign in to manage your account."
         }
       />
     )
@@ -42,6 +44,7 @@ export function PlayPage({ config }: { config: SiteConfig }) {
     setError(null)
     const result = await api<Pass>("play", {})
     setBusy(false)
+    if (result.status === 401) return setAccount((current) => current === account ? null : current)
     if (result.ok) {
       setPass({ ...result.data, issuedAt: Date.now() })
     } else {

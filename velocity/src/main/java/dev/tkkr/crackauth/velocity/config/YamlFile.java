@@ -288,14 +288,19 @@ public final class YamlFile {
         }
     }
 
-    private void addMissing(MappingNode current, MappingNode defaults, String prefix, Set<String> freeForm)
+    private void addMissing(MappingNode current, MappingNode defaults, String section, Set<String> freeForm)
             throws IOException {
+        String prefix = section.isEmpty() ? "" : section + ".";
         Map<String, Node> values = new LinkedHashMap<>();
         for (NodeTuple tuple : current.getValue()) {
             String key = key(tuple);
             if (values.putIfAbsent(key, tuple.getValueNode()) != null) {
                 throw new IOException(path.getFileName() + " has " + prefix + key + " twice");
             }
+        }
+        // Free-form sections still need duplicate checks before YAML is converted to maps.
+        if (freeForm.contains(section)) {
+            return;
         }
         for (NodeTuple tuple : defaults.getValue()) {
             String key = key(tuple);
@@ -304,9 +309,8 @@ public final class YamlFile {
                 current.getValue().add(tuple);
                 added.add(prefix + key);
                 changed = true;
-            } else if (existing instanceof MappingNode nested && tuple.getValueNode() instanceof MappingNode more
-                    && !freeForm.contains(prefix + key)) {
-                addMissing(nested, more, prefix + key + ".", freeForm);
+            } else if (existing instanceof MappingNode nested && tuple.getValueNode() instanceof MappingNode more) {
+                addMissing(nested, more, prefix + key, freeForm);
             }
         }
     }

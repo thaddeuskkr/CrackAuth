@@ -1,11 +1,14 @@
 package dev.tkkr.crackauth.velocity.gate;
 
+import com.velocitypowered.api.proxy.Player;
 import dev.tkkr.crackauth.common.Usernames;
 import dev.tkkr.crackauth.velocity.config.Settings;
+import dev.tkkr.crackauth.velocity.security.AddressPrefix;
 import dev.tkkr.crackauth.velocity.storage.Account;
 
+import java.net.Inet6Address;
+import java.net.InetSocketAddress;
 import java.security.SecureRandom;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -13,14 +16,26 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Connections CrackAuth let skip Mojang authentication, from the gate's decision until they disconnect. */
 public final class Sessions {
     /** How long a gate decision waits for Velocity to finish the login it allowed. */
     private static final long PENDING_MILLIS = 30_000;
 
-    private record Pending(Account account, byte[] address, String network, boolean remembered,
-                           Settings.Join policy, long expiresAt) {
+    private record Join(String username, InetSocketAddress remote) {
+        Join {
+            // JoinGate stores IPv4-mapped IPv6 as IPv4, even if Velocity retains the mapped address.
+            if (remote.getAddress() instanceof Inet6Address address) {
+                byte[] canonical = AddressPrefix.canonical(address);
+                if (canonical.length == 4) {
+                    remote = new InetSocketAddress(AddressPrefix.fromBytes(canonical), remote.getPort());
+                }
+            }
+        }
+    }
+
+    private record Pending(JoinGate.Offline decision, long expiresAt) {
     }
 
     /**
@@ -33,6 +48,7 @@ public final class Sessions {
 
     /** A connected offline-mode player's CrackAuth state. */
     public static final class Session {
+        private final Player owner;
         private final UUID player;
         private final UUID connectionId = UUID.randomUUID();
 
@@ -49,20 +65,20 @@ public final class Sessions {
         private volatile boolean authenticated;
         private final AtomicInteger failures = new AtomicInteger();
         private final AtomicBoolean checking = new AtomicBoolean();
-        private volatile long promptedAt;
+        private long promptedAt;
 
-        Session(UUID player, String code, long joinedAt, long expiresAt, long accountId, long authVersion, String username, byte[] address,
-                String network, boolean remembered) {
-            this.player = player;
+        Session(Player owner, String code, long now, JoinGate.Offline decision) {
+            this.owner = owner;
+            this.player = owner.getUniqueId();
             this.code = code;
-            this.joinedAt = joinedAt;
-            this.expiresAt = expiresAt;
-            this.accountId = accountId;
-            this.authVersion = authVersion;
-            this.username = username;
-            this.address = address.clone();
-            this.network = network;
-            this.remembered = remembered;
+            joinedAt = now;
+            expiresAt = now + decision.policy().loginTimeout().toMillis();
+            accountId = decision.account().id();
+            authVersion = decision.account().authVersion();
+            username = decision.account().username();
+            address = AddressPrefix.canonical(owner.getRemoteAddress().getAddress());
+            network = decision.network();
+            remembered = decision.remembered();
         }
 
         /** Whether this connection skipped the login in game because the account logged in from its network lately. */
@@ -155,7 +171,7 @@ public final class Sessions {
         }
 
         /** Whether to show the login instructions again: at most every ten seconds. */
-        public boolean prompt(long now) {
+        public synchronized boolean prompt(long now) {
             if (now - promptedAt < 10_000) {
                 return false;
             }
@@ -164,60 +180,59 @@ public final class Sessions {
         }
     }
 
-    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    // Simultaneous attempts for the same name can have different grants or remembered networks.
+    private final AtomicLong nextCleanup = new AtomicLong();
+    private final Map<Join, Pending> pending = new ConcurrentHashMap<>();
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, Session> codes = new ConcurrentHashMap<>();
 
     /** Keep the gate's policy with the decision so a reload can't combine two different login rules. */
-    public void expect(JoinGate.Offline decision, long now) {
-        pending.values().removeIf(entry -> entry.expiresAt <= now);
-        pending.put(Usernames.key(decision.account().username()), new Pending(decision.account(),
-                decision.address().clone(), decision.network(), decision.remembered(), decision.policy(),
-                now + PENDING_MILLIS));
+    public void expect(JoinGate.Offline decision, int port, long now) {
+        // Lookups always check expiry. Sweep abandoned attempts at most once per pending window.
+        long next = nextCleanup.get();
+        if (now >= next && nextCleanup.compareAndSet(next, now + PENDING_MILLIS)) {
+            pending.values().removeIf(entry -> entry.expiresAt <= now);
+        }
+        var remote = new InetSocketAddress(AddressPrefix.fromBytes(decision.address()), port);
+        pending.put(new Join(decision.account().username(), remote), new Pending(decision, now + PENDING_MILLIS));
     }
 
-    /**
-     * The player id the gate's decision for {@code username} plays under, while the decision is waiting. The proxy
-     * gives the player this id instead of one calculated from the name, so a renamed account keeps its data.
-     */
-    public Optional<UUID> expectedId(String username, long now) {
-        Pending expected = pending.get(Usernames.key(username));
-        if (expected == null || expected.expiresAt <= now || !expected.account.username().equals(username)) {
+    /** A renamed account keeps its original ID. Only apply that ID to the connection the gate approved. */
+    public Optional<UUID> expectedId(String username, InetSocketAddress remote, long now) {
+        Pending expected = pending.get(new Join(username, remote));
+        if (expected == null || expected.expiresAt <= now) {
             return Optional.empty();
         }
-        return Optional.of(expected.account.playerId());
+        return Optional.of(expected.decision.account().playerId());
     }
 
-    /**
-     * Turns the gate's decision for {@code username} into a session for the logged-in player. Returns empty if the
-     * gate did not let this name in from this address, so an offline-mode login some other plugin allowed is refused.
-     * The session starts logged in only with a grant-only policy or a remembered login.
-     */
-    public Optional<Session> start(UUID player, String username, byte[] address, Settings.Join policy, long now) {
-        Pending expected = pending.remove(Usernames.key(username));
-        if (expected == null || expected.expiresAt <= now || !expected.policy.equals(policy)
-                || !expected.account.username().equals(username)
-                || !expected.account.playerId().equals(player) || !Arrays.equals(expected.address, address)) {
+    /** Start the session once, binding it to this specific Velocity player even across overlapping reconnects. */
+    public Optional<Session> start(Player player, Settings.Join policy, long now) {
+        Pending expected = pending.remove(new Join(player.getUsername(), player.getRemoteAddress()));
+        if (expected == null || expected.expiresAt <= now) {
             return Optional.empty();
         }
-        String code;
+        JoinGate.Offline decision = expected.decision;
+        if (!decision.policy().equals(policy) || !decision.account().playerId().equals(player.getUniqueId())) {
+            return Optional.empty();
+        }
         Session session;
-        boolean remembered = expected.remembered;
         do {
-            code = newCode();
-            session = new Session(player, code, now, now + policy.loginTimeout().toMillis(),
-                    expected.account.id(), expected.account.authVersion(),
-                    username, address, expected.network, remembered);
-        } while (codes.putIfAbsent(code, session) != null);
-        if (!expected.policy.requireLogin() || remembered) {
+            session = new Session(player, newCode(), now, decision);
+        } while (codes.putIfAbsent(session.code, session) != null);
+        if (!policy.requireLogin() || session.remembered()) {
             session.authenticate();
-            codes.remove(code);
+            codes.remove(session.code, session);
         }
-        if (sessions.putIfAbsent(player, session) != null) {
-            codes.remove(code, session);
+        if (sessions.putIfAbsent(session.player, session) != null) {
+            codes.remove(session.code, session);
             return Optional.empty();
         }
         return Optional.of(session);
+    }
+
+    public Optional<Session> get(Player player) {
+        return get(player.getUniqueId()).filter(session -> session.owner == player);
     }
 
     /** The connection still waiting for approval with this code, typed with or without the dash, in any case. */

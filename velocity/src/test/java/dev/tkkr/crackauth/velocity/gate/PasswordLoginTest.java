@@ -29,8 +29,8 @@ class PasswordLoginTest {
     private Sessions.Session session(String name, String password, Account.Status status) throws Exception {
         TestSupport.account(store, name, hasher.hash(password), status);
         Account account = store.find(Usernames.key(name)).orElseThrow();
-        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 0);
-        return sessions.start(Usernames.offlineId(name), name, HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        return sessions.start(TestSupport.player(name, HOME), settings.join(), 1).orElseThrow();
     }
 
     @Test
@@ -56,8 +56,8 @@ class PasswordLoginTest {
             lockouts.fail("steve", "203.0.113.7/32", 10);
         }
         Account account = store.find("steve").orElseThrow();
-        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 20);
-        Sessions.Session again = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 20).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 1234, 20);
+        Sessions.Session again = sessions.start(TestSupport.player("Steve", HOME), settings.join(), 20).orElseThrow();
 
         assertInstanceOf(PasswordLogin.LockedOut.class, login.attempt(again, "correct horse", 20));
     }
@@ -85,15 +85,15 @@ class PasswordLoginTest {
         TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
         Account account = store.find("steve").orElseThrow();
 
-        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("Alex"), "Alex", HOME, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", new byte[]{1, 2, 3, 4}, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 60_000).isEmpty());
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
-        Sessions.Session session = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("Alex", HOME), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("Steve", new byte[]{1, 2, 3, 4}), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("Steve", HOME), settings.join(), 60_000).isEmpty());
+        assertTrue(sessions.start(TestSupport.player("Steve", HOME), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        Sessions.Session session = sessions.start(TestSupport.player("Steve", HOME), settings.join(), 1).orElseThrow();
         assertTrue(sessions.locked(Usernames.offlineId("Steve")));
         sessions.authenticated(session, session.joinedAt());
         assertFalse(sessions.locked(Usernames.offlineId("Steve")));

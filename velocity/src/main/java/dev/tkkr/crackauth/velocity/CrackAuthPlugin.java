@@ -277,7 +277,7 @@ public final class CrackAuthPlugin {
 
     /** Whether the player skipped Mojang authentication and hasn't logged in yet. */
     public boolean locked(Player player) {
-        return cracked(player) && (sessions == null || !sessions.get(player.getUniqueId())
+        return cracked(player) && (sessions == null || !sessions.get(player)
                 .map(Sessions.Session::authenticated).orElse(false));
     }
 
@@ -313,7 +313,8 @@ public final class CrackAuthPlugin {
             player.disconnect(messages.render("disconnect.error"));
             return false;
         }
-        if (!player.isActive() || !sessions.authenticated(session, System.currentTimeMillis())) {
+        if (!player.isActive() || sessions.get(player).orElse(null) != session
+                || !settings.join().allows(method) || !sessions.authenticated(session, System.currentTimeMillis())) {
             return false;
         }
         authenticated(player);
@@ -325,6 +326,7 @@ public final class CrackAuthPlugin {
     }
 
     void recordLogin(Sessions.Session session, Audit.Action action) {
+        long now = System.currentTimeMillis();
         String address = AddressPrefix.fromBytes(session.address()).getHostAddress();
         Settings.Join join = settings.join();
         Duration remember = switch (action) {
@@ -332,7 +334,6 @@ public final class CrackAuthPlugin {
             default -> Duration.ZERO;
         };
         database.execute(() -> {
-            long now = System.currentTimeMillis();
             try {
                 Audit.record(store, session.accountId(), "game", session.username(), action, 200, address, now);
                 store.recordLogin(session.accountId(), address, now);

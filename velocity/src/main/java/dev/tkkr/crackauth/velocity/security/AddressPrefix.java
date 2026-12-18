@@ -1,7 +1,5 @@
 package dev.tkkr.crackauth.velocity.security;
 
-import java.net.Inet4Address;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Arrays;
@@ -56,14 +54,16 @@ public final class AddressPrefix {
     /** The prefix an address falls in, as text, for keying lockouts and rate limits by network rather than address. */
     public String key(byte[] address) {
         int bits = address.length == 4 ? ipv4Bits : ipv6Bits;
-        byte[] masked = address.clone();
-        for (int i = 0; i < masked.length; i++) {
+        return fromBytes(masked(address, bits)).getHostAddress() + "/" + bits;
+    }
+
+    static byte[] masked(byte[] address, int bits) {
+        byte[] result = address.clone();
+        for (int i = 0; i < result.length; i++) {
             int keep = Math.max(0, Math.min(8, bits - i * 8));
-            masked[i] &= (byte) (0xFF << (8 - keep));
+            result[i] &= (byte) (0xFF << (8 - keep));
         }
-        InetAddress network = fromBytes(masked);
-        return (network instanceof Inet4Address ? network.getHostAddress()
-                : ((Inet6Address) network).getHostAddress()) + "/" + bits;
+        return result;
     }
 
     private static boolean isMapped(byte[] bytes) {

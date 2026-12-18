@@ -55,9 +55,6 @@ final class ProxyListener {
     private static final short CONFINE = Short.MIN_VALUE + 2;
 
     private final CrackAuthPlugin plugin;
-    // Two Velocity connections may temporarily share a UUID during a reconnect.
-    private final Map<Player, Sessions.Session> owners =
-            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
     /**
      * How long a server that kicked a cracked player is skipped when choosing where to send them next, so two servers
      * that keep kicking them can't pass them back and forth.
@@ -90,11 +87,11 @@ final class ProxyListener {
             return done();
         }
         String username = event.getUsername();
-        var remote = event.getConnection().getRemoteAddress().getAddress();
+        var remote = event.getConnection().getRemoteAddress();
         CompletableFuture<Void> decided = CompletableFuture.runAsync(() -> {
             JoinGate.Decision decision;
             try {
-                decision = plugin.gate().decide(host, username, remote, System.currentTimeMillis());
+                decision = plugin.gate().decide(host, username, remote.getAddress(), System.currentTimeMillis());
             } catch (StoreException e) {
                 plugin.logger().error("CrackAuth couldn't check {}: {}", username, e.getMessage());
                 event.setResult(PreLoginEvent.PreLoginComponentResult.denied(plugin.messages().render("disconnect.error")));
@@ -109,7 +106,7 @@ final class ProxyListener {
                             authenticate.reason());
                 }
                 case JoinGate.Offline offline -> {
-                    plugin.sessions().expect(offline, System.currentTimeMillis());
+                    plugin.sessions().expect(offline, remote.getPort(), System.currentTimeMillis());
                     event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
                     plugin.logger().info("CrackAuth let {} skip Mojang authentication from {}{}", username,
                             offline.network(), offline.remembered()
@@ -159,8 +156,11 @@ final class ProxyListener {
             }
             return done();
         }
-        plugin.sessions().expectedId(name, System.currentTimeMillis())
-                .ifPresent(id -> event.setGameProfile(event.getGameProfile().withId(id)));
+        var expected = plugin.sessions().expectedId(name, event.getConnection().getRemoteAddress(), System.currentTimeMillis());
+        if (expected.isEmpty()) {
+            return done();
+        }
+        event.setGameProfile(event.getGameProfile().withId(expected.get()));
         if (plugin.settings().join().replaceUnauthenticated()) {
             Optional<Player> holder = plugin.proxy().getPlayer(name)
                     .filter(player -> plugin.cracked(player) && plugin.locked(player));
@@ -182,17 +182,14 @@ final class ProxyListener {
             // Not an offline-mode identity, such as a Floodgate Bedrock player: not CrackAuth's to judge.
             return done();
         }
-        byte[] address = AddressPrefix.canonical(player.getRemoteAddress().getAddress());
         long now = System.currentTimeMillis();
-        Optional<Sessions.Session> session = plugin.sessions().start(player.getUniqueId(), player.getUsername(),
-                address, plugin.settings().join(), now);
+        Optional<Sessions.Session> session = plugin.sessions().start(player, plugin.settings().join(), now);
         if (session.isEmpty()) {
             // An offline-mode login CrackAuth didn't decide on, or whose player id another plugin changed.
             event.setResult(ResultedEvent.ComponentResult.denied(plugin.messages().render("disconnect.not-authorized")));
             return done();
         }
         Sessions.Session started = session.get();
-        owners.put(player, started);
         return EventTask.resumeWhenComplete(CompletableFuture.runAsync(() -> {
             try {
                 if (!plugin.gate().current(started)) {
@@ -215,7 +212,7 @@ final class ProxyListener {
             return;
         }
         plugin.contextsChanged(player);
-        Sessions.Session session = owners.get(player);
+        Sessions.Session session = plugin.sessions().get(player).orElse(null);
         if (session != null && !session.authenticated()) {
             long remaining = Math.max(0, session.expiresAt() - System.currentTimeMillis());
             plugin.proxy().getScheduler().buildTask(plugin, () -> {
@@ -231,7 +228,7 @@ final class ProxyListener {
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
-        Sessions.Session owner = owners.remove(event.getPlayer());
+        Sessions.Session owner = plugin.sessions().get(event.getPlayer()).orElse(null);
         if (owner != null) {
             plugin.sessions().end(owner);
             recentKicks.remove(owner.player());
@@ -437,9 +434,9 @@ final class ProxyListener {
             player.getCurrentServer().ifPresent(plugin.bridge()::connected);
         }
         if (plugin.locked(player)) {
-            plugin.sessions().get(player.getUniqueId()).ifPresent(session -> plugin.promptLogin(player, session));
+            plugin.sessions().get(player).ifPresent(session -> plugin.promptLogin(player, session));
         } else {
-            plugin.sessions().get(player.getUniqueId())
+            plugin.sessions().get(player)
                     .filter(session -> session.remembered() && session.greet())
                     .ifPresent(session -> player.sendMessage(plugin.messages().reply("login.remembered",
                             java.util.Map.of("name", player.getUsername()))));
@@ -449,7 +446,7 @@ final class ProxyListener {
     /** Tells a locked player they can't do that yet, and repeats how to log in now and then. */
     private void loginRequired(Player player) {
         player.sendMessage(plugin.messages().reply("login.required"));
-        plugin.sessions().get(player.getUniqueId())
+        plugin.sessions().get(player)
                 .filter(session -> session.prompt(System.currentTimeMillis()))
                 .ifPresent(session -> plugin.promptLogin(player, session));
     }

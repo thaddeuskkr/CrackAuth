@@ -1,6 +1,9 @@
 package dev.tkkr.crackauth.velocity;
 
+import com.velocitypowered.api.proxy.Player;
+import dev.tkkr.crackauth.common.Usernames;
 import dev.tkkr.crackauth.velocity.config.Settings;
+import dev.tkkr.crackauth.velocity.security.AddressPrefix;
 import dev.tkkr.crackauth.velocity.config.SettingsLoader;
 import dev.tkkr.crackauth.velocity.mojang.PremiumNames;
 import dev.tkkr.crackauth.velocity.security.InviteTokens;
@@ -14,6 +17,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -22,6 +27,21 @@ import java.util.function.Consumer;
 
 public final class TestSupport {
     private TestSupport() {
+    }
+
+    public static Player player(String name, byte[] address) {
+        return player(Usernames.offlineId(name), name, address, 1234);
+    }
+
+    public static Player player(UUID id, String name, byte[] address, int port) {
+        var remote = new InetSocketAddress(AddressPrefix.fromBytes(address), port);
+        return (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getUniqueId" -> id;
+                    case "getUsername" -> name;
+                    case "getRemoteAddress" -> remote;
+                    default -> throw new AssertionError(method);
+                });
     }
 
     /** The bundled config.yml as a mutable tree. */

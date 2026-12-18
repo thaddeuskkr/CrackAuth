@@ -206,3 +206,60 @@ test("live requests show the current code and block approval from a disallowed n
   })
   await expect(card).toHaveCount(0)
 })
+
+test("an expired approval link session returns to sign-in and keeps the link", async ({ page }) => {
+  await site(page)
+  await page.route("**/api/approval", (route) =>
+    route.fulfill({ status: 401, json: { message: "Sign in first." } })
+  )
+  await page.goto("/approve#" + first)
+  await expect(page.getByRole("heading", { name: "Sign in to approve" })).toBeVisible()
+  await expect(page.getByText(first)).toBeVisible()
+})
+
+test("a refused join pass returns to sign-in even with browser approval off", async ({ page }) => {
+  await site(page)
+  await page.route("**/api/config", (route) =>
+    route.fulfill({ json: { data: { loginMethods: [], requireWebGrant: true } } })
+  )
+  await page.route("**/api/play", (route) =>
+    route.fulfill({ status: 401, json: { message: "Sign in first." } })
+  )
+  await page.goto("/")
+  await page.getByRole("button", { name: "Authorize a join" }).click()
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible()
+})
+
+test("signing out after registration clears the account confirmation", async ({ page }) => {
+  await site(page)
+  await page.route("**/api/invite", (route) =>
+    route.fulfill({ json: { data: { usesLeft: 1, username: "Alex" } } })
+  )
+  await page.route("**/api/signup", (route) =>
+    route.fulfill({ json: { data: { username: "Alex" } } })
+  )
+  await page.goto("/invite#first")
+  await page.getByLabel("Password", { exact: true }).fill("test password")
+  await page.getByLabel("Repeat password", { exact: true }).fill("test password")
+  await page.getByRole("button", { name: "Create account" }).click()
+  await expect(page.getByText("Account created")).toBeVisible()
+  await page.getByRole("button", { name: "Alex", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
+  await expect(page.getByText("You need an invite link")).toBeVisible()
+  await expect(page.getByText(/registered and signed in/)).toHaveCount(0)
+})
+
+test("failed history pagination keeps the displayed page and cursor together", async ({ page }) => {
+  await site(page)
+  await page.route("**/api/history**", (route) => {
+    if (route.request().url().includes("?before="))
+      return route.fulfill({ status: 503, json: { message: "Try later" } })
+    const events = [{ id: "42", time: Date.now(), action: "signin", status: 200 }]
+    return route.fulfill({ json: { data: { days: 30, events, more: true } } })
+  })
+  await page.goto("/history")
+  await page.getByRole("button", { name: "Older" }).click()
+  await expect(page.getByText("Try later")).toBeVisible()
+  await expect(page.getByText("Browser sign-in")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Newer" })).toBeDisabled()
+})

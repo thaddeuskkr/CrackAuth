@@ -331,6 +331,18 @@ class WebServerTest {
     }
 
     @Test
+    void missingOrMalformedDecisionIsNotADenial() throws Exception {
+        String token = TestSupport.invite(store, 1, null);
+        String cookie = sessionCookie(post("signup", Map.of("token", token, "username", "Steve",
+                "password", "correct horse battery")));
+        assertEquals(400, post("approve", Map.of("code", "BCDF-GHJK"), cookie).statusCode());
+        assertEquals(400, post("approve", Map.of("code", "BCDF-GHJK", "approve", "typo"), cookie).statusCode());
+        assertEquals(404, post("approve", Map.of("code", "BCDF-GHJK", "approve", "false"), cookie).statusCode());
+        assertFalse(store.audit(null, 0, Long.MAX_VALUE, 10).stream()
+                .anyMatch(event -> event.action().equals("deny") && event.status() == 400));
+    }
+
+    @Test
     void refusesCrossSiteAndMalformedRequests() throws Exception {
         HttpResponse<String> form = client.send(HttpRequest.newBuilder(URI.create(base + "/api/signin"))
                 .header("Content-Type", "application/x-www-form-urlencoded")

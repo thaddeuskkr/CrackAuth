@@ -184,8 +184,8 @@ class JoinGateTest {
         grant(approved("Steve"), HOME);
         var offline = assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME));
         var sessions = new Sessions();
-        sessions.expect(offline, 0);
-        var session = sessions.start(offline.account().playerId(), "Steve", offline.address(), settings.join(), 1)
+        sessions.expect(offline, 1234, 0);
+        var session = sessions.start(TestSupport.player("Steve", offline.address()), settings.join(), 1)
                 .orElseThrow();
         assertTrue(gate.current(session));
         var names = new NameGuard(store, premium);
@@ -284,14 +284,14 @@ class JoinGateTest {
         long id = approved("Steve");
         var sessions = new Sessions();
         var first = assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME));
-        sessions.expect(first, 0);
+        sessions.expect(first, 1234, 0);
         configure(config -> section(config, "join").put("login-methods", java.util.List.of()));
         var player = first.account().playerId();
-        assertTrue(sessions.start(player, "Steve", first.address(), settings.join(), 1).isEmpty());
+        assertTrue(sessions.start(TestSupport.player("Steve", first.address()), settings.join(), 1).isEmpty());
         assertTrue(sessions.get(player).isEmpty());
         assertEquals("no-grant", denial(decide(HOST, "Steve", HOME)));
         grant(id, HOME);
-        sessions.expect(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)), 2);
-        assertTrue(sessions.start(player, "Steve", first.address(), settings.join(), 3).orElseThrow().authenticated());
+        sessions.expect(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)), 1234, 2);
+        assertTrue(sessions.start(TestSupport.player("Steve", first.address()), settings.join(), 3).orElseThrow().authenticated());
     }
 }

@@ -137,6 +137,76 @@ class SqlMigrationTest {
     }
 
     @Test
+    void migratedAccountsMustHaveAnExplicitOfflineIdentity() throws Exception {
+        try (var connection = DriverManager.getConnection(url, user, password);
+             var sql = connection.createStatement();
+             var store = open()) {
+            store.migrate();
+            String token = "a".repeat(64);
+            store.createInvite(token, null, null, "console", 1);
+            store.create("Steve", "pw", "ip", token, 1);
+            var original = store.deleteAccount("steve").orElseThrow();
+            store.create("Steve", "pw", "ip", token, 2);
+            for (String invalid : List.of("NULL", "'" + UUID.randomUUID() + "'", "'malformed'")) {
+                sql.executeUpdate("UPDATE " + prefix + "accounts SET player_id = " + invalid);
+                assertThrows(StoreException.class, () -> store.find("steve"));
+            }
+            sql.executeUpdate("UPDATE " + prefix + "accounts SET player_id = NULL");
+            store.migrate();
+            var repaired = store.find("steve").orElseThrow();
+            assertNotEquals(original.playerId(), repaired.playerId());
+            assertTrue(Usernames.isOfflineId(repaired.playerId()));
+        } finally {
+            cleanup();
+        }
+    }
+
+    @Test
+    void passwordChangeRequiresTheOriginalActiveBrowser() throws Exception {
+        try (var connection = DriverManager.getConnection(url, user, password);
+             var store = open()) {
+            store.migrate();
+            String token = "a".repeat(64);
+            store.createInvite(token, null, null, "console", 1);
+            store.create("Steve", "old", "ip", token, 1);
+            long id = store.find("steve").orElseThrow().id();
+            long active = store.createWebSession("b".repeat(64), id, 0, Long.MAX_VALUE, true, null, null, 1);
+            long expired = store.createWebSession("c".repeat(64), id, 0, 10, true, null, null, 1);
+            long revoked = store.createWebSession("d".repeat(64), id, 0, Long.MAX_VALUE, true, null, null, 1);
+            store.endWebSession(revoked);
+            assertNull(store.changePassword(id, "wrong", 0, revoked));
+            assertNull(store.changePassword(id, "wrong", 0, expired));
+            assertEquals("old", store.find("steve").orElseThrow().passwordHash());
+            assertNotNull(store.changePassword(id, "new", 0, active));
+            assertTrue(store.findWebSession("b".repeat(64), 20).isPresent());
+        } finally {
+            cleanup();
+        }
+    }
+
+    @Test
+    void anInviteThatExpiresDuringSignupDoesNotSpendEitherLimit() throws Exception {
+        try (var connection = DriverManager.getConnection(url, user, password);
+             var store = open()) {
+            store.migrate();
+            long started = System.currentTimeMillis() - 1000;
+            String token = "a".repeat(64);
+            store.createInvite(token, 1, started + 500, "console", started, new Invite.Options(null, null, 1));
+            assertEquals(AccountStore.CreateResult.INVITE_INVALID,
+                    store.create("Steve", "pw", "ip", token, started, "net"));
+            assertEquals(0, store.findInvite(token).orElseThrow().uses());
+            assertTrue(store.find("steve").isEmpty());
+            try (var sql = connection.createStatement();
+                 var rows = sql.executeQuery("SELECT COUNT(*) FROM " + prefix + "invite_networks")) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+        } finally {
+            cleanup();
+        }
+    }
+
+    @Test
     void inviteRestrictionsAreAtomicAndCountOnlySuccessfulSignups() throws Exception {
         try (var connection = DriverManager.getConnection(url, user, password);
              var store = open()) {

@@ -93,42 +93,43 @@ export function SecurityPage({ config, page }: { config: SiteConfig; page: Page 
 function Security({ page }: { page: Page }) {
   const { setAccount } = useAccount()
   const [sessions, setSessions] = useState<Sessions | null>(null)
-  const [history, setHistory] = useState<History | null>(null)
+  const [history, setHistory] = useState<(History & { cursors: string[] }) | null>(null)
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null)
   const [confirm, setConfirm] = useState("")
   const [busy, setBusy] = useState(true)
-  const [revision, setRevision] = useState(0)
-  const [cursors, setCursors] = useState<string[]>([])
+  const [requested, setRequested] = useState<string[]>([])
+  // Only advance the visible page when its request succeeds.
+  const cursors = history?.cursors ?? []
   const before = cursors.at(-1)
   const next = page === "sessions" ? "history" : "sessions"
 
   useEffect(() => {
     let active = true
     async function load() {
+      const cursor = requested.at(-1)
       const result =
         page === "sessions"
           ? await api<Sessions>("sessions")
-          : await api<History>(before ? "history?before=" + before : "history")
+          : await api<History>(cursor ? "history?before=" + cursor : "history")
       if (!active) return
       setBusy(false)
       if (result.status === 401) return setAccount(null)
       if (!result.ok) {
         setNotice({ ok: false, message: result.message })
       } else if ("entries" in result.data) setSessions(result.data)
-      else setHistory(result.data)
+      else setHistory({ ...result.data, cursors: requested })
     }
     void load()
     return () => {
       active = false
     }
-  }, [page, before, revision, setAccount])
+  }, [page, requested, setAccount])
 
   function refresh(position: string[] = []) {
     setBusy(true)
     setNotice(null)
     setConfirm("")
-    setCursors(position)
-    setRevision((n) => n + 1)
+    setRequested(position)
   }
 
   async function revoke(kind: string, id: string, current?: boolean) {
@@ -138,7 +139,7 @@ function Security({ page }: { page: Page }) {
     if (result.status === 401 || (current && result.ok)) return setAccount(null)
     if (result.ok || result.status === 404) {
       setSessions(null)
-      setRevision((n) => n + 1)
+      setRequested([])
     } else setBusy(false)
     setNotice({ ok: result.ok, message: result.message })
   }

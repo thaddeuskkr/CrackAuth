@@ -104,7 +104,8 @@ These are invariants; don't weaken them.
 - Diagnostics runs on the command worker. Status checks the schema and reports the latest observation per
   server. Doctor also pings registered servers concurrently with a three-second deadline. A ping cannot prove
   mod installation. Keep limbo and premium players out of handshake tracking.
-- Keep the join policy with each pending decision. Reject it if the rules change before login, so a reload
+- Match pending decisions by exact username and remote socket address, including the source port.
+  Keep the join policy with each decision. Reject it if the rules change before login, so a reload
   cannot combine a grant-free decision with a challenge-free session.
 - A session belongs to one Velocity Player instance. Confirm account ID, UUID, name, status and auth_version
   and recheck name protection before accepting a pending login or completing a challenge. Record each premium
@@ -135,7 +136,8 @@ These are invariants; don't weaken them.
 
 - `/security` manages passkeys and one-use recovery codes. `/recover` takes a code in the POST body only.
   Cookies own GET `/api/credentials` and GET `/api/pending`. Poll pending every three seconds on visible signed-in
-  pages when browser login is enabled. Preview and decide using the same waiting code. A denial consumes the
+  pages when browser login is enabled. Preview and decide using the same waiting code. Require a JSON boolean
+  for `approve` and reject malformed decisions without spending the code. A denial consumes the
   challenge and leaves the game locked until disconnect. Password and browser decisions share that claim.
 - POST endpoints under `/api/` include `passkey-begin`, `passkey-signin`, `passkey-enroll`, `passkey-add`,
   `passkey-remove`, `recovery-generate`, `recovery-disable` and `recover`. Require the current password for
@@ -144,7 +146,8 @@ These are invariants; don't weaken them.
   Accept larger JSON bodies only for WebAuthn responses. Do not log credentials or codes.
 - For the opt-in Chromium virtual authenticator test, run `npm run test:browser` in web with
   `CRACKAUTH_TEST_WEB_PORT`, `CRACKAUTH_TEST_USER` and `CRACKAUTH_TEST_PASSWORD` set for a fresh disposable
-  account on the packaged website at http://localhost on that port. The test resets its password.
+  account on the packaged website at http://localhost on that port. The test resets its password and makes
+  eleven POST requests. Allow enough requests per minute on the disposable instance.
 
 - One column, no site name, always dark (near-black background), loads nothing from other hosts. Page links and the
   account menu appear only once signed in.
@@ -173,11 +176,13 @@ contract for admins running their own sign-up site (documented in `README.md`), 
   quotes the schema table even with an empty prefix, and checks JDBC index metadata before creating indexes.
   `SqlAccess` manages browser sessions, grants and remembered networks. Scan all valid grants in bounded
   pages, newest first. Group and forget remembered addresses by the configured prefix.
-- Schema 4 adds `accounts.auth_version` and `retired_players(player_id)`. Reserve player IDs on deletion and
+- Schema 4 adds `accounts.auth_version` and `retired_players(player_id)`. Only migration may fill a null
+  player ID. Reject invalid or non-v3 UUIDs on account reads. Reserve player IDs on deletion and
   check both live and retired IDs on allocation. Earlier deletions are unknowable without external records.
 - Lock the account row for issuance and revocation. Reject stale auth_version on delayed writes. Bans, deletes,
   password resets and global sign-outs clear grants, remembered logins and browser sessions atomically.
-  Website password changes retain only the requesting browser. Disconnect the local game on revocation.
+  Website password changes lock and recheck the requesting browser after hashing and retain only that browser.
+  Disconnect the local game on revocation.
   Renames compare the original account ID, exact name, status and auth_version under lock.
   Hash upgrades compare the old hash under lock and leave access intact. Preserve higher Argon2 cost parameters.
 - Schema 5 adds `audit_log`. Scope history by immutable account ID. Only the admin command can query the
@@ -190,7 +195,8 @@ contract for admins running their own sign-up site (documented in `README.md`), 
   Store only hashes of recovery codes. Redeem under the account lock and revoke access just like a reset link.
   Recovery clears passkeys and spends one code. Administrative reset and deletion clear both sets. A password
   change clears codes and keeps passkeys. Lock the invite before enforcing exact name, lifetime uses and
-  hashed per-prefix counters. Roll all three back together on a failed sign-up.
+  hashed per-prefix counters. Recheck expiry at spend time after hashing and lock acquisition.
+  Roll all three back together on a failed sign-up.
 - Schema 6 adds `password_resets`. Only admins issue links, one per active account, for 15 minutes.
   Require a running website listener before issuing a link. Lock the account before replacing or spending
   the token. Recheck name, version and expiry after hashing.
@@ -211,7 +217,8 @@ contract for admins running their own sign-up site (documented in `README.md`), 
   comments, keeping changed values and the user's comments. A message still equal to a value an earlier version
   shipped (`superseded.yml`) gets the new default, or is removed if unused. A file that doesn't parse is never
   rewritten. When you change a shipped message, add the old value to `superseded.yml`.
-- `forced-hosts` is free-form: `YamlFile` never adds the bundled example hostname to an existing section. Old
+- `forced-hosts` is free-form. `YamlFile` rejects duplicate keys and never adds the bundled example
+  hostname to an existing section. Old
   `hostnames` + `server` are migrated to `forced-hosts` + `servers` before missing keys are added
   (`ConfigFiles.migrateServers`); `SettingsLoader` refuses the old keys if they are still there.
 - Old versions kept messages under `messages:` in `config.yml`; they are migrated to `messages.yml` under new names

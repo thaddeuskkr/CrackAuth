@@ -44,6 +44,7 @@ newer release exists.
    can also leave the website open while signed in. A waiting connection appears automatically with its server,
    address, time and countdown. Check that the code matches your game before clicking **Approve and play**.
    Choose **Deny and disconnect** for an unexpected request. Only the account being used can see that request.
+   If your browser session expires, sign in again from the game link. Reconnecting gives you a new code.
    - Add `password` to `login-methods` to also allow `/login <password>` in game.
    - With `remember-login` set (such as `7d`), joins from the same network skip this step for that long.
 4. **Play.** The player is unfrozen. They can switch between the cracked `servers`, but never to any other server.
@@ -87,6 +88,7 @@ same name.
        - lobby
        - survival
      ```
+     List each hostname only once. Put its fallback servers in the same list, in order.
      Players start on a hostname's first server. If they can't connect or are kicked, they go to the next one, then
      to the rest of `servers`; they're disconnected only when none is left. Point the hostnames at the proxy in DNS,
      and use them only for cracked access.
@@ -211,6 +213,7 @@ for their hostname instead.
 ## Invite links
 
 `/crackauth invite [uses] [expiry]` creates a link. With no arguments it allows 1 use and expires in 7 days.
+The link must still be valid when the server finishes checking the sign-up.
 
 - **uses:** a number, or `unlimited`.
 - **expiry:** a duration (`30m`, `12h`, `7d`, `1d12h`), a date (`2026-12-31`), a date and time
@@ -361,7 +364,8 @@ accepted the login. Use `/crackauth doctor` as an administrator to check backend
 
 **Sign out** ends one browser session. **Sign out everywhere**, bans, deletions and password resets
 disconnect the game on this proxy and clear all browser sessions, remembered logins and join grants.
-Changing a password on the website does the same but keeps the current browser signed in. Unbanning
+Changing a password on the website keeps the current browser signed in and clears the other access listed above.
+If that browser expires or is signed out before the change finishes, the password stays unchanged. Unbanning
 an account does not restore old access. Automatic password hash upgrades leave sessions alone.
 
 ### Forgotten passwords
@@ -426,9 +430,10 @@ UUIDs, reserve them before accepting new registrations.
   `result_code` and `address` (nullable). Direct changes made by other sites are not automatically logged.
 - **`crackauth_retired_players`**: `player_id` (UUID, primary key). Never assign a retired ID to a new account.
   On deletion insert the old ID in this table in the same transaction that removes the account.
-- **`crackauth_accounts`**: `player_id` (UUID, unique, never changes), `username` (exact case), `username_key`
+- **`crackauth_accounts`**: `player_id` (version 3 UUID, unique, never changes), `username` (exact case), `username_key`
   (lowercase, unique), `password_hash`, `status` (`ACTIVE` or `DISABLED`), `created_at`; optional
-  `created_address` and `invite_id`. Set `player_id` explicitly on new accounts. Leave `auth_version` at
+  `created_address` and `invite_id`. Set `player_id` explicitly on new accounts. CrackAuth refuses accounts
+  with missing, malformed or non-version-3 IDs during normal operation. Leave `auth_version` at
   its default of zero. When revoking access, increment it and clear that account's grants, remembered logins,
   browser sessions and password reset links in the same transaction. Use the proxy commands to disconnect active players.
   CrackAuth fills `last_login_at` and `last_login_address`.

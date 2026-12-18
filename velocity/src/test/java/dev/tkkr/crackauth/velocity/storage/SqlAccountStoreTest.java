@@ -390,6 +390,7 @@ class SqlAccountStoreTest {
         long id = store.find("steve").orElseThrow().id();
 
         store.recordLogin(id, "203.0.113.7", 77);
+        store.recordLogin(id, "203.0.113.8", 76);
         Account account = store.find("steve").orElseThrow();
         assertEquals(77L, account.lastLoginAt());
         assertEquals("203.0.113.7", account.lastLoginAddress());

@@ -55,6 +55,18 @@ final class SqlDatabase implements AutoCloseable {
         return migrated;
     }
 
+    /** Lock the browser after the account, then check expiry after any wait for the lock. */
+    boolean lockBrowser(Connection connection, long accountId, long sessionId) throws SQLException {
+        try (var lock = connection.prepareStatement("SELECT expires_at FROM " + webSessions
+                + " WHERE id = ? AND account_id = ? FOR UPDATE")) {
+            lock.setLong(1, sessionId);
+            lock.setLong(2, accountId);
+            try (var rows = lock.executeQuery()) {
+                return rows.next() && rows.getLong(1) > System.currentTimeMillis();
+            }
+        }
+    }
+
     java.util.Optional<AccountStore.Pool> pool() {
         if (source instanceof com.zaxxer.hikari.HikariDataSource hikari && hikari.getHikariPoolMXBean() != null) {
             var pool = hikari.getHikariPoolMXBean();

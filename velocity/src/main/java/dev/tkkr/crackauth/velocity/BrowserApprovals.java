@@ -35,7 +35,7 @@ final class BrowserApprovals implements Connections {
                 .filter(session -> session.expiresAt() > System.currentTimeMillis())
                 .flatMap(session -> plugin.proxy().getPlayer(session.player())
                         .filter(Player::isActive)
-                        .filter(player -> plugin.sessions().get(session.player()).orElse(null) == session)
+                        .filter(player -> plugin.sessions().get(player).orElse(null) == session)
                         .map(player -> new Found(session, player)));
     }
 
@@ -81,7 +81,9 @@ final class BrowserApprovals implements Connections {
     public boolean disconnect(UUID playerId, long accountId, String connectionId) {
         // Capture the player first so a reconnect cannot redirect the disconnect to a replacement.
         Optional<Player> player = plugin.proxy().getPlayer(playerId).filter(plugin::cracked).filter(Player::isActive);
-        if (player.isEmpty() || game(playerId, accountId).filter(game -> game.id().equals(connectionId)).isEmpty()) {
+        if (player.flatMap(plugin.sessions()::get)
+                .filter(session -> session.accountId() == accountId && session.connectionId().toString().equals(connectionId))
+                .isEmpty()) {
             return false;
         }
         player.get().disconnect(plugin.messages().render("disconnect.signed-out"));

@@ -301,7 +301,9 @@ public final class WebServer {
         }
         boolean credential = post == Post.PASSKEY_ADD || post == Post.PASSKEY_SIGNIN;
         JsonObject body = readJson(exchange, credential ? 64 * 1024 : MAX_BODY_BYTES);
-        if (body == null) {
+        // An absent decision must never consume the connection's one-use code as a denial.
+        if (body == null || (post == Post.APPROVE
+                && !(body.get("approve") instanceof JsonPrimitive value && value.isBoolean()))) {
             json(exchange, 400, "That request wasn't understood.", Map.of());
             return;
         }

@@ -62,7 +62,7 @@ public final class AddressRange {
         if (bits < (address.length == 4 ? MIN_IPV4_BITS : MIN_IPV6_BITS)) {
             throw new IllegalArgumentException("the range is too wide to trust: " + value);
         }
-        byte[] start = masked(address, bits);
+        byte[] start = AddressPrefix.masked(address, bits);
         if (!Arrays.equals(start, address)) {
             throw new IllegalArgumentException(value + " isn't the start of its range; did you mean "
                     + AddressPrefix.fromBytes(start).getHostAddress() + "/" + bits + "?");
@@ -70,16 +70,6 @@ public final class AddressRange {
         return new AddressRange(start, bits);
     }
 
-    private static byte[] masked(byte[] address, int bits) {
-        byte[] result = address.clone();
-        for (int i = 0; i < result.length; i++) {
-            int keep = Math.max(0, Math.min(8, bits - i * 8));
-            result[i] &= (byte) (0xFF << (8 - keep));
-        }
-        return result;
-    }
-
-    /** Whether the address falls in this range. Addresses of the other family never do. */
     public boolean contains(InetAddress address) {
         return prefix.matches(network, AddressPrefix.canonical(address));
     }

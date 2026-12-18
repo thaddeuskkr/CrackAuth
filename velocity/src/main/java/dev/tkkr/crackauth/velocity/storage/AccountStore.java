@@ -77,7 +77,7 @@ public interface AccountStore extends AutoCloseable {
 
     record Revoked(int browsers, int remembered) {}
 
-    /** Returns null for a missing account or stale credential version. */
+    /** Returns null for a missing account, stale credential version or inactive requesting browser. */
     Revoked changePassword(long id, String hash, long version, Long keepSession) throws StoreException;
 
     /** Replace any previous link without changing credentials or signing anyone out. */

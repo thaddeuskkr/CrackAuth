@@ -116,12 +116,12 @@ public final class SqlAccountStore implements AccountStore {
                     }
                 }
             }
-            // The conditions are checked again here, so two sign-ups can never spend the last use twice.
+            // The request timestamp predates the Mojang lookup, password hashing and any wait for the invite lock.
             try (PreparedStatement spend = connection.prepareStatement("UPDATE " + db.invites
                     + " SET uses = uses + 1 WHERE id = ? AND revoked_at IS NULL AND (max_uses IS NULL OR uses < max_uses)"
                     + " AND (expires_at IS NULL OR expires_at > ?)")) {
                 spend.setLong(1, inviteId);
-                spend.setLong(2, now);
+                spend.setLong(2, System.currentTimeMillis());
                 if (spend.executeUpdate() != 1) {
                     return CreateResult.INVITE_INVALID;
                 }
@@ -353,6 +353,10 @@ public final class SqlAccountStore implements AccountStore {
                     return null;
                 }
             }
+            // The update holds the account lock. Roll it back if this browser lost access during hashing.
+            if (keepSession != null && !db.lockBrowser(connection, id, keepSession)) {
+                return null;
+            }
             clear(connection, db.recovery, id, null);
             return revoke(connection, id, keepSession);
         }, changed -> changed != null);
@@ -569,10 +573,12 @@ public final class SqlAccountStore implements AccountStore {
     public void recordLogin(long accountId, String address, long now) throws StoreException {
         db.run("record a login", connection -> {
             try (PreparedStatement statement = connection.prepareStatement("UPDATE " + db.accounts
-                    + " SET last_login_at = ?, last_login_address = ? WHERE id = ?")) {
+                    + " SET last_login_at = ?, last_login_address = ? WHERE id = ?"
+                    + " AND (last_login_at IS NULL OR last_login_at <= ?)")) {
                 statement.setLong(1, now);
                 statement.setString(2, address);
                 statement.setLong(3, accountId);
+                statement.setLong(4, now);
                 statement.executeUpdate();
             }
             return null;
@@ -676,10 +682,20 @@ public final class SqlAccountStore implements AccountStore {
     }
 
     static Account account(ResultSet rows) throws SQLException {
-        String playerId = rows.getString("player_id");
+        // Only migration may fill missing IDs, after checking both live and retired identities.
+        String stored = rows.getString("player_id");
+        UUID playerId;
+        try {
+            playerId = stored == null ? null : UUID.fromString(stored);
+        } catch (IllegalArgumentException e) {
+            throw new SQLException("Invalid player_id for account " + rows.getLong("id"));
+        }
+        if (!Usernames.isOfflineId(playerId) || !playerId.toString().equalsIgnoreCase(stored)) {
+            throw new SQLException("Expected a version 3 player_id for account " + rows.getLong("id"));
+        }
         return new Account(
                 rows.getLong("id"),
-                playerId == null ? Usernames.offlineId(rows.getString("username")) : UUID.fromString(playerId),
+                playerId,
                 rows.getString("username"),
                 rows.getString("password_hash"),
                 status(rows.getString("status")),

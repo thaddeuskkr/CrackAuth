@@ -180,7 +180,9 @@ public final class CrackAuthBackend {
     /** Puts a client back in step after the server dropped its actions. */
     private static void resync(ServerPlayer player, Locks.Lock lock) {
         player.inventoryMenu.sendAllDataToRemote();
-        player.containerMenu.sendAllDataToRemote();
+        if (player.containerMenu != player.inventoryMenu) {
+            player.containerMenu.sendAllDataToRemote();
+        }
         player.connection.send(new ClientboundSetHeldSlotPacket(player.getInventory().getSelectedSlot()));
         int sequence = lock.sequence;
         if (sequence >= 0) {

@@ -213,6 +213,20 @@ class ConfigFilesTest {
     }
 
     @Test
+    void duplicateForcedHostIsRejectedBeforeWritingDefaults() throws IOException {
+        String duplicate = """
+                servers: [survival, creative]
+                forced-hosts:
+                  play.example.org: [survival]
+                  play.example.org: [creative]
+                """;
+        Path config = directory.resolve("config.yml");
+        Files.writeString(config, duplicate);
+        assertThrows(IOException.class, () -> ConfigFiles.load(directory, name -> null));
+        assertEquals(duplicate, Files.readString(config));
+    }
+
+    @Test
     void anInvalidConfigIsNeverRewritten() throws IOException {
         String broken = "join:\n  max-attempts: lots\n";
         Files.writeString(directory.resolve("config.yml"), broken);

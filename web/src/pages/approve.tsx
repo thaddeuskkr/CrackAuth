@@ -108,7 +108,7 @@ function Address({ value }: { value: string }) {
 }
 
 export function ApprovePage({ config }: { config: SiteConfig }) {
-  const { account } = useAccount()
+  const { account, setAccount } = useAccount()
   const [code, setCode] = useState(readCode)
   const [state, setState] = useState<State>(() => ({
     kind: code.length === 9 ? "checking" : "enter",
@@ -117,9 +117,9 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
   const [busy, setBusy] = useState(false)
   const complete = code.length === 9
 
-  const revision = useRef(0)
+  const revision = useRef<symbol | null>(null)
   const changeCode = useCallback((value: string) => {
-    revision.current++
+    revision.current = null
     setCode(value)
     setBusy(false)
     setError(null)
@@ -132,6 +132,7 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
     window.addEventListener("hashchange", readLink)
     window.addEventListener("popstate", readLink)
     return () => {
+      revision.current = null
       window.removeEventListener("hashchange", readLink)
       window.removeEventListener("popstate", readLink)
     }
@@ -144,9 +145,11 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
       !config.loginMethods.includes("browser")
     )
       return
-    const request = ++revision.current
+    const request = Symbol()
+    revision.current = request
     api<Waiting>("approval", { code }).then((result) => {
       if (request !== revision.current) return
+      if (result.status === 401) return setAccount(null)
       if (result.ok) {
         setState({ kind: "found", code, waiting: result.data })
       } else {
@@ -154,7 +157,7 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
         setError(result.message)
       }
     })
-  }, [account, code, state, config.loginMethods])
+  }, [account, code, state, config.loginMethods, setAccount])
 
   if (!config.loginMethods.includes("browser")) {
     return (
@@ -163,8 +166,11 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
           Approving in the browser is off
         </h1>
         <p className="leading-relaxed text-muted-foreground">
-          This server doesn't approve connections here. Type <kbd>/login</kbd>{" "}
-          with your password in game instead.
+          {config.loginMethods.includes("password") ? (
+            <>Type <kbd>/login</kbd> with your password in game.</>
+          ) : (
+            <>Authorize a join on the account page before connecting.</>
+          )}
         </p>
       </div>
     )
@@ -194,12 +200,15 @@ export function ApprovePage({ config }: { config: SiteConfig }) {
 
   async function decide(approve: boolean) {
     if (state.kind !== "found" || busy) return
-    const request = ++revision.current
+    const request = Symbol()
+    revision.current = request
     setBusy(true)
     setError(null)
     const result = await api("approve", { code: state.code, approve })
     if (request !== revision.current) return
     setBusy(false)
+    if (result.status === 401)
+      return setAccount((current) => current === account ? null : current)
     if (result.ok) {
       // The code is spent; drop it from the address bar and history.
       window.history.replaceState(null, "", "/approve")
@@ -399,7 +408,7 @@ export function LiveApproval({ username }: { username: string }) {
     message: string
     code: string
   }>()
-  const { setAccount } = useAccount()
+  const { account, setAccount } = useAccount()
   useEffect(() => {
     let active = true
     let loading = false
@@ -435,6 +444,8 @@ export function LiveApproval({ username }: { username: string }) {
     if (!pending || busy) return
     setBusy(true)
     const result = await api("approve", { code: pending.code, approve })
+    if (result.status === 401)
+      return setAccount((current) => current === account ? null : current)
     setNotice({ ok: result.ok, message: result.message, code: pending.code })
     if (result.ok || result.status === 404) setPending(undefined)
     setBusy(false)

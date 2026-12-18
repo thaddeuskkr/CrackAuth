@@ -6,6 +6,8 @@ import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.storage.Account;
 import org.junit.jupiter.api.Test;
 
+import java.net.Inet6Address;
+import java.net.InetSocketAddress;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -28,8 +30,8 @@ class SessionsTest {
     void denyingARequestKeepsTheConnectionLockedAndStopsAllLaterDecisions() {
         var sessions = new Sessions();
         var account = account("Steve");
-        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 0);
-        var session = sessions.start(account.playerId(), "Steve", HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        var session = sessions.start(TestSupport.player("Steve", HOME), settings.join(), 1).orElseThrow();
         assertTrue(sessions.deny(session));
         assertTrue(sessions.byCode(session.displayCode()).isEmpty());
         assertFalse(sessions.deny(session));
@@ -42,33 +44,34 @@ class SessionsTest {
         Sessions sessions = new Sessions();
         UUID kept = Usernames.offlineId("Steve");
         Account renamed = new Account(1, kept, "Alex", "hash", Account.Status.ACTIVE, 0, null, null, null, null, 0);
-        sessions.expect(new JoinGate.Offline(renamed, HOME, "203.0.113.7/32", false, settings.join()), 0);
+        sessions.expect(new JoinGate.Offline(renamed, HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
 
-        assertEquals(kept, sessions.expectedId("Alex", 1).orElseThrow());
-        assertTrue(sessions.expectedId("alex", 1).isEmpty());
-        assertTrue(sessions.expectedId("Alex", 40_000).isEmpty());
+        var remote = TestSupport.player(kept, "Alex", HOME, 1234).getRemoteAddress();
+        assertEquals(kept, sessions.expectedId("Alex", remote, 1).orElseThrow());
+        assertTrue(sessions.expectedId("alex", remote, 1).isEmpty());
+        assertTrue(sessions.expectedId("Alex", remote, 40_000).isEmpty());
         // The id another plugin or Velocity would calculate from the name is refused.
-        assertTrue(sessions.start(Usernames.offlineId("Alex"), "Alex", HOME, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(renamed, HOME, "203.0.113.7/32", false, settings.join()), 0);
-        assertEquals(kept, sessions.start(kept, "Alex", HOME, settings.join(), 1).orElseThrow().player());
+        assertTrue(sessions.start(TestSupport.player("Alex", HOME), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(renamed, HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        assertEquals(kept, sessions.start(TestSupport.player(kept, "Alex", HOME, 1234), settings.join(), 1).orElseThrow().player());
     }
 
     private static Sessions.Session start(Sessions sessions, String name) {
-        sessions.expect(new JoinGate.Offline(account(name), HOME, "203.0.113.7/32", false, settings.join()), 0);
-        return sessions.start(Usernames.offlineId(name), name, HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account(name), HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        return sessions.start(TestSupport.player(name, HOME), settings.join(), 1).orElseThrow();
     }
 
     @Test
     void onlyTheGatesDecisionStartsASession() {
         Sessions sessions = new Sessions();
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 0).isEmpty());
+        assertTrue(sessions.start(TestSupport.player("Steve", HOME), settings.join(), 0).isEmpty());
 
-        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", new byte[]{1, 2, 3, 4}, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("steve"), "steve", HOME, settings.join(), 1).isEmpty());
-        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 40_000).isEmpty());
+        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("Steve", new byte[]{1, 2, 3, 4}), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("steve", HOME), settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player("Steve", HOME), settings.join(), 40_000).isEmpty());
     }
 
     @Test
@@ -100,11 +103,43 @@ class SessionsTest {
     }
 
     @Test
+    void mappedIpv4UsesTheSamePendingDecisionAndStillChecksThePort() throws Exception {
+        var sessions = new Sessions();
+        var account = account("Steve");
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        byte[] mapped = new byte[16];
+        mapped[10] = mapped[11] = (byte) 0xff;
+        System.arraycopy(HOME, 0, mapped, 12, HOME.length);
+        var address = Inet6Address.getByAddress(null, mapped, -1);
+        assertTrue(sessions.expectedId("Steve", new InetSocketAddress(address, 1235), 1).isEmpty());
+        assertEquals(account.playerId(), sessions.expectedId("Steve", new InetSocketAddress(address, 1234), 1).orElseThrow());
+    }
+
+    @Test
+    void overlappingJoinsKeepTheirOwnDecisionsAndOnlyTheOwnerCanUseTheSession() {
+        var sessions = new Sessions();
+        var account = account("Steve");
+        var first = TestSupport.player("Steve", HOME);
+        var next = TestSupport.player(account.playerId(), "Steve", HOME, 1235);
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 1234, 0);
+        assertTrue(sessions.expectedId("Steve", next.getRemoteAddress(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", true, settings.join()), 1235, 1);
+        var locked = sessions.start(first, settings.join(), 2).orElseThrow();
+        assertFalse(locked.authenticated());
+        assertTrue(sessions.get(next).isEmpty());
+        sessions.end(locked);
+        var remembered = sessions.start(next, settings.join(), 3).orElseThrow();
+        assertTrue(remembered.authenticated());
+        assertTrue(sessions.get(first).isEmpty());
+        assertEquals(remembered, sessions.get(next).orElseThrow());
+    }
+
+    @Test
     void overlappingConnectionsCannotReplaceOrEndAnotherSession() {
         Sessions sessions = new Sessions();
         Sessions.Session first = start(sessions, "Steve");
-        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "n", false, settings.join()), 0);
-        assertTrue(sessions.start(first.player(), "Steve", HOME, settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account("Steve"), HOME, "n", false, settings.join()), 1234, 0);
+        assertTrue(sessions.start(TestSupport.player(first.player(), "Steve", HOME, 1234), settings.join(), 1).isEmpty());
         sessions.end(first);
         Sessions.Session next = start(sessions, "Steve");
         sessions.end(first);
@@ -147,7 +182,6 @@ class SessionsTest {
         assertNull(Sessions.normalizeCode("BCDF-GHJKL"));
         assertNull(Sessions.normalizeCode("BCDF-GHJ1"));
         assertNull(Sessions.normalizeCode("x".repeat(100)));
-        assertTrue(UUID.randomUUID() != null);
     }
 
     @Test
@@ -163,8 +197,8 @@ class SessionsTest {
     void aRememberedLoginStartsTheSessionLoggedIn() {
         Sessions sessions = new Sessions();
         Account steve = account("Steve");
-        sessions.expect(new JoinGate.Offline(steve, HOME, "203.0.113.7/32", true, settings.join()), 0);
-        Sessions.Session session = sessions.start(steve.playerId(), "Steve", HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(steve, HOME, "203.0.113.7/32", true, settings.join()), 1234, 0);
+        Sessions.Session session = sessions.start(TestSupport.player("Steve", HOME), settings.join(), 1).orElseThrow();
 
         assertTrue(session.authenticated());
         assertTrue(session.remembered());
@@ -174,8 +208,8 @@ class SessionsTest {
         assertFalse(session.greet());
 
         sessions.end(session);
-        sessions.expect(new JoinGate.Offline(steve, HOME, "203.0.113.7/32", false, settings.join()), 0);
-        Sessions.Session asked = sessions.start(steve.playerId(), "Steve", HOME, settings.join(), 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(steve, HOME, "203.0.113.7/32", false, settings.join()), 1234, 0);
+        Sessions.Session asked = sessions.start(TestSupport.player("Steve", HOME), settings.join(), 1).orElseThrow();
         assertFalse(asked.authenticated());
         assertFalse(asked.remembered());
     }

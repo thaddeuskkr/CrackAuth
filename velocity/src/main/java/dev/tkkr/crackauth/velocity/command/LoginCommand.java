@@ -33,7 +33,7 @@ public final class LoginCommand {
                 .requires(source -> source instanceof Player player && plugin.cracked(player))
                 .executes(context -> {
                     if (context.getSource() instanceof Player player) {
-                        plugin.sessions().get(player.getUniqueId()).filter(session -> !session.authenticated())
+                        plugin.sessions().get(player).filter(session -> !session.authenticated())
                                 .ifPresentOrElse(session -> plugin.promptLogin(player, session),
                                         () -> player.sendMessage(plugin.messages().reply("login.already")));
                     }
@@ -53,7 +53,7 @@ public final class LoginCommand {
         if (!(source instanceof Player player)) {
             return;
         }
-        Optional<Sessions.Session> found = plugin.sessions().get(player.getUniqueId());
+        Optional<Sessions.Session> found = plugin.sessions().get(player);
         if (found.isEmpty()) {
             player.sendMessage(plugin.messages().reply("login.not-needed"));
             return;
@@ -80,6 +80,11 @@ public final class LoginCommand {
                             : result instanceof PasswordLogin.AccountGone ? 403 : 401;
                     Audit.record(plugin.store(), session.accountId(), "game", session.username(), Audit.Action.GAME_PASSWORD,
                             status, AddressPrefix.fromBytes(session.address()).getHostAddress(), System.currentTimeMillis());
+                }
+                // A browser can finish this challenge while the password check is running.
+                if ((result instanceof PasswordLogin.TooMany || result instanceof PasswordLogin.LockedOut)
+                        && !plugin.sessions().deny(session)) {
+                    return;
                 }
                 switch (result) {
                     case PasswordLogin.Success ignored ->
