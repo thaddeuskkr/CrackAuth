@@ -3,11 +3,13 @@ package dev.tkkr.crackauth.velocity.gate;
 import dev.tkkr.crackauth.common.Usernames;
 import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.mojang.NameGuard;
+import dev.tkkr.crackauth.velocity.mojang.PremiumNames;
 import dev.tkkr.crackauth.velocity.security.AddressPrefix;
 import dev.tkkr.crackauth.velocity.security.Lockouts;
 import dev.tkkr.crackauth.velocity.security.RateLimiter;
 import dev.tkkr.crackauth.velocity.storage.Account;
 import dev.tkkr.crackauth.velocity.storage.AccountStore;
+import dev.tkkr.crackauth.velocity.storage.Audit;
 import dev.tkkr.crackauth.velocity.storage.StoreException;
 
 import java.net.InetAddress;
@@ -40,9 +42,9 @@ public final class JoinGate {
     public record Authenticate(String reason) implements Decision {
     }
 
-    /** Skip Mojang authentication for this account. */
     /** Let the player skip Mojang authentication; {@code remembered} when they also skip the login in game. */
-    public record Offline(Account account, byte[] address, String network, boolean remembered) implements Decision {
+    public record Offline(Account account, byte[] address, String network, boolean remembered,
+                          Settings.Join policy) implements Decision {
     }
 
     /** Refuse the connection with a message key and its placeholders. */
@@ -77,57 +79,60 @@ public final class JoinGate {
             return new Deny("invalid-name");
         }
         Settings.Join join = config.join();
-        AddressPrefix prefix = new AddressPrefix(join.ipv4Prefix(), join.ipv6Prefix());
+        AddressPrefix prefix = join.prefix();
         byte[] address = AddressPrefix.canonical(remote);
         String network = prefix.key(address);
         if (!attempts.tryAcquire(network, now)) {
             // Mojang authentication is always safe to fall back to, and costs CrackAuth nothing.
             return new Authenticate("rate-limited");
         }
+        PremiumNames.Answer ownership = names.check(username, now);
+        if (ownership == PremiumNames.Answer.PREMIUM) {
+            return new Authenticate("premium name");
+        }
         Optional<Account> found = store.find(Usernames.key(username));
         if (found.isEmpty()) {
-            if (config.authenticateUnregistered()) {
-                return new Authenticate("unregistered");
-            }
-            // A premium player using the cracked hostname still gets in, through Mojang.
-            return switch (names.check(username, now)) {
-                case PREMIUM, UNKNOWN -> new Authenticate("unregistered premium name");
-                case FREE -> new Deny("not-registered");
-            };
+            return config.authenticateUnregistered() || ownership == PremiumNames.Answer.UNKNOWN
+                    ? new Authenticate("unregistered") : new Deny("not-registered");
         }
-        // Checked before anything about the account, so a premium player with a name like it is never turned away.
-        switch (names.check(username, now)) {
-            case PREMIUM -> {
-                return new Authenticate("premium name");
-            }
-            case UNKNOWN -> {
-                return new Deny("premium-check-failed");
-            }
-            case FREE -> {
-            }
+        if (ownership == PremiumNames.Answer.UNKNOWN) {
+            return new Deny("premium-check-failed");
         }
         Account account = found.get();
         if (!account.username().equals(username)) {
             // Players join with the exact capitals they registered, so other players and plugins see one name.
-            return new Deny("wrong-case", Map.of("name", account.username()));
+            return denied(account, address, now, Audit.Action.JOIN_WRONG_CASE, "wrong-case", Map.of("name", account.username()));
         }
         switch (account.status()) {
             case DISABLED -> {
-                return new Deny("banned");
+                return denied(account, address, now, Audit.Action.JOIN_BANNED, "banned", Map.of());
             }
             case ACTIVE -> {
             }
         }
         long locked = lockouts.remaining(Usernames.key(account.username()), network, now);
         if (locked > 0) {
-            return new Deny("locked-out", Map.of("minutes", Long.toString(minutes(locked))));
+            return denied(account, address, now, Audit.Action.JOIN_LOCKED_OUT, "locked-out", Map.of("minutes", Long.toString(minutes(locked))));
         }
         if (join.requireWebGrant() && !store.consumeGrant(account.id(), address, prefix::matches, now)) {
-            return new Deny("no-grant", Map.of("minutes", Long.toString(join.grantLifetime().toMinutes())));
+            return denied(account, address, now, Audit.Action.JOIN_NO_GRANT, "no-grant", Map.of("minutes", Long.toString(join.grantLifetime().toMinutes())));
         }
         boolean remembered = join.remembersLogins()
                 && store.loginRemembered(account.id(), address, prefix::matches, now);
-        return new Offline(account, address, network, remembered);
+        return new Offline(account, address, network, remembered, join);
+    }
+
+    /** Protection may have changed after pre-login or while a player was waiting for approval. */
+    public boolean current(Sessions.Session session) throws StoreException {
+        return store.findById(session.accountId()).filter(session::matches).isPresent()
+                && !store.nameProtected(session.key());
+    }
+
+    private Deny denied(Account account, byte[] address, long now, Audit.Action action,
+                        String message, Map<String, String> placeholders) {
+        Audit.record(store, account.id(), "game", account.username(), action,
+                action == Audit.Action.JOIN_LOCKED_OUT ? 429 : 403, AddressPrefix.fromBytes(address).getHostAddress(), now);
+        return new Deny(message, placeholders);
     }
 
     static long minutes(long millis) {

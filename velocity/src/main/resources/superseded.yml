@@ -2,6 +2,14 @@
 # still equals one of these was never changed, so it is replaced with the current default, or removed if the key
 # no longer exists. Not for editing.
 messages.yml:
+  crackauth.invites-entry:
+    - '<white>#<id></white><gray>  <used>, <expires><by>  </gray><revoke>'
+  crackauth.reset-unavailable:
+    - '<red>Enable the CrackAuth website to issue password reset links.</red>'
+  crackauth.descriptions.resetpassword:
+    - 'Set a new random password that meets the policy and show it once. Signs every browser out and disconnects the player if online.'
+  crackauth.password-reset:
+    - '<green>New password for <name>: </green><white><hover:show_text:''Click to copy''><password></hover></white><gray>  Give it to them privately; they should change it on the website.</gray>'
   crackauth.descriptions.signout:
     - 'Sign every browser out of an account and forget its remembered logins.'
   disconnect.server-unavailable:

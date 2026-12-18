@@ -11,8 +11,13 @@ public record Invite(
         Long expiresAt,
         Long revokedAt,
         String createdBy,
-        long createdAt
+        long createdAt,
+        Options options
 ) {
+    public record Options(String username, String description, Integer networkLimit) {
+        public static final Options NONE = new Options(null, null, null);
+    }
+
     /** Uses left, or null when unlimited. */
     public Integer usesLeft() {
         return maxUses == null ? null : Math.max(0, maxUses - uses);

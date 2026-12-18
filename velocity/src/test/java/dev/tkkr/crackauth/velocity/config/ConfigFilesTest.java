@@ -73,7 +73,7 @@ class ConfigFilesTest {
         assertTrue(messages.contains("crackauth: '[CA] '"), messages);
         assertTrue(messages.contains("wrong: 'Nope'"), messages);
         assertTrue(messages.contains("login: '<color:#7c3aed>"), messages);
-        assertTrue(messages.contains("  descriptions:\n    ban: "), messages);
+        assertTrue(messages.contains("  descriptions:\n    audit: "), messages);
         assertEquals("[CA] ", loaded.messages().get("prefixes.crackauth"));
         assertEquals("Nope", loaded.messages().get("login.wrong"));
         assertTrue(loaded.notes().stream().anyMatch(note -> note.contains("join.login-timeout-seconds")),

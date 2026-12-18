@@ -18,6 +18,11 @@ public final class Locks {
         final float pitch;
         final long lockedAt;
         int helloCount = 1;
+        boolean disconnecting;
+
+        boolean expired(long now, long timeoutMillis) {
+            return disconnecting || now - lockedAt >= timeoutMillis;
+        }
         volatile boolean moved;
         volatile boolean refused;
         /** The highest block-change sequence of a dropped packet, so the client can drop its predictions. */

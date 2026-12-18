@@ -7,15 +7,22 @@ import { AccountProvider, useAccount } from "@/lib/account"
 import { api, type SiteConfig } from "@/lib/api"
 import { navigate, type Route, useRoute } from "@/lib/router"
 import { cn } from "@/lib/utils"
-import { ApprovePage } from "@/pages/approve"
+import { CredentialsPage } from "@/pages/credentials"
+import { ApprovePage, LiveApproval } from "@/pages/approve"
 import { InvitePage } from "@/pages/invite"
-import { PasswordPage } from "@/pages/password"
+import { PasswordPage, ResetPage, RecoverPage } from "@/pages/password"
 import { PlayPage } from "@/pages/play"
+import { SecurityPage } from "@/pages/security"
 import { RenamePage } from "@/pages/rename"
 
 const TITLES: Record<Route, string> = {
   play: "Authorize a join",
+  security: "Account security",
+  recover: "Recover account",
+  sessions: "Sessions",
+  history: "Login history",
   invite: "Create your account",
+  reset: "Reset your password",
   password: "Change your password",
   approve: "Approve a connection",
   rename: "Change your name",
@@ -92,6 +99,9 @@ function Site() {
         </header>
       )}
       {notice?.route === route && <ResultAlert ok={notice.ok} message={notice.message} />}
+      {config && account && config.loginMethods.includes("browser") && route !== "approve" && (
+        <LiveApproval key={account.username} username={account.username} />
+      )}
       <Card>
         <CardContent>
           {failed ? (
@@ -103,14 +113,22 @@ function Site() {
             <p className="text-muted-foreground">Loading…</p>
           ) : route === "invite" ? (
             <InvitePage config={config} />
+          ) : route === "sessions" || route === "history" ? (
+            <SecurityPage key={route} config={config} page={route} />
+          ) : route === "security" ? (
+            <CredentialsPage config={config} />
+          ) : route === "recover" ? (
+            <RecoverPage config={config} />
+          ) : route === "reset" ? (
+            <ResetPage config={config} />
           ) : route === "password" ? (
             <PasswordPage config={config} />
           ) : route === "approve" ? (
-            <ApprovePage config={config} />
+            <ApprovePage key={account?.username} config={config} />
           ) : route === "rename" ? (
             <RenamePage config={config} />
           ) : route === "play" ? (
-            <PlayPage config={config} />
+            <PlayPage key={account?.username} config={config} />
           ) : (
             <div className="grid gap-2">
               <h1 className="font-heading font-wide text-2xl font-bold tracking-tight">There's no page here</h1>

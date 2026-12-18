@@ -16,17 +16,20 @@ implementation detail below, and update both when behaviour changes.
 
 ## Building and testing
 
-Needs Java 25 and Node.js with npm.
+Needs Java 25 and Node.js with npm. The Foojay resolver lets Gradle provision the JDK used by
+NeoForge's asset tasks when it isn't already installed.
 
 ```bash
 ./gradlew build releaseArtifacts
 ```
 
 - Jars land in `build/releases/`. The Velocity jar is the shadow jar.
-- Mod targets are listed per loader in `gradle/mod-targets.json` (Fabric 26.1–26.4, Forge and NeoForge 26.3–26.4),
+- Mod targets are listed per loader in `gradle/mod-targets.json` (Fabric 26.1–26.4.1, Forge and NeoForge 26.3–26.4.1),
   read by `settings.gradle.kts` and by CI. Projects are named `<loader>-<minecraft>`.
 - `-PreleaseBuildProjects=":forge-26.3"` (or `":velocity"`, or several separated by spaces) includes only those
-  projects; CI builds each jar in its own job this way.
+  projects and necessary base projects. Group patch checks with their minor in CI. Only the minor's jar ships.
+  For 26.4.1 check the 26.4 release jars against Fabric Loader 0.20.1 with Fabric API 0.169.5+26.4.1,
+  Forge 68.0.0 and NeoForge 26.4.1.0-beta. Forge 67 and 68 both use data pack format 129.
 - Minecraft 26.x is unobfuscated, so the shared mixins use official names with `remap = false` and need no refmap on
   any loader. Forge reads them from the jar manifest's `MixinConfigs`, NeoForge from `neoforge.mods.toml`, Fabric from
   `fabric.mod.json`.
@@ -34,8 +37,20 @@ Needs Java 25 and Node.js with npm.
 - Tests run on every target. The Fabric and NeoForge tests start Minecraft through the loader's JUnit support (Fabric
   Loader's, ModDevGradle's `unitTest`) and check that every mixin applied (`MixinsAppliedTest`). ForgeGradle has no
   such support, so Forge's `MixinTargetsTest` checks that the injected methods exist in Forge's patched Minecraft.
+- Run `tests/login.py` as described in README.md against each disposable proxy/backend pair. It uses the
+  actual game protocol and browser API. Verify packet IDs and teleport acknowledgements when adding versions.
 - Website alone: `npm run dev` in `web/` with a CrackAuth running locally on port 18765; Vite forwards `/api` to it.
-  `npm run lint`, `npm run typecheck` and `npm run format` (Prettier) are available.
+  `npm run lint`, `npm run typecheck` and `npm run format` (Prettier) are available. Type-check both TS projects
+  with `tsc -b`. Run `npx playwright install --only-shell chromium` once, then `npm run build` and
+  `npm run test:browser` to test the production bundle with mocked API responses.
+- `SqlMigrationTest` defaults to H2. For a disposable MySQL or MariaDB database, set `CRACKAUTH_TEST_JDBC`
+  (a `jdbc:mariadb:` URL), `CRACKAUTH_TEST_DB_USER` and `CRACKAUTH_TEST_DB_PASSWORD`. Run
+  `./gradlew :velocity:test --tests '*SqlMigrationTest'`. Each external test uses a random table prefix
+  and drops those tables afterward. The empty-prefix case always uses its own in-memory database.
+- In `tests/login.py`, 26.4 (778) and 26.4.1 (779) apply compression after the login acknowledgement when the login success
+  options enable it. Older targets enable compression immediately after receiving the threshold.
+- Proxy Compatible Forge 1.3.1 fails to apply its login mixin on Forge 26.4. Use a compatible modern
+  forwarding provider for 26.4 and 26.4.1 protocol tests. Never disable forwarding to make a test pass.
 
 ## Mod loaders
 
@@ -53,8 +68,9 @@ Only the proxy uses `crackauth:auth`; clients never register it, so each loader 
 
 `.github/workflows/ci.yml` follows Moonbase's workflow. `.github/scripts/release_matrix.py` turns
 `gradle/mod-targets.json` into a matrix: one job for `:common :velocity` (which also lints and type-checks the
-website) and one per mod target. Each runs `check releaseArtifacts`; the jars are then collected into one
-`CrackAuth` artifact. A push to `main` that changes `projectVersion` in `gradle.properties` creates a GitHub release
+website and tests it in Chromium) and one per loader and minor version including its listed patch checks. Each build runs `check releaseArtifacts` and
+the jars are collected into one `CrackAuth` artifact. Separate MySQL and MariaDB jobs check migrations
+before release. A push to `main` that changes `projectVersion` in `gradle.properties` creates a GitHub release
 `v<version>` with the tested jars, unversioned copies of them (`CrackAuth-Fabric-26.4.jar`, so
 `releases/latest/download/<name>` links stay stable; the README lists them) and a changelog of commits since the previous tag (versions with a `-` suffix are
 prereleases). There is no Modrinth publishing.
@@ -82,11 +98,19 @@ These are invariants; don't weaken them.
   offline connection on a managed server. FrameDelivery sends the same bytes up to three times a second apart.
   BackendHandshake can repeat the ACK for an exact retry without unlocking twice. Preserve its owner on respawn
   and share NonceCache across players, reconnects and rotation keys.
+- Keep the full crackauth.admin permission and check delegated nodes on every subcommand, help entry and
+  suggestion. Doctor checks command ownership, known auth plugins, SQL timing and pool stats, and a one-use
+  HEAD probe to the configured public URL. Count backend results once at the terminal transition.
 - Diagnostics runs on the command worker. Status checks the schema and reports the latest observation per
   server. Doctor also pings registered servers concurrently with a three-second deadline. A ping cannot prove
   mod installation. Keep limbo and premium players out of handshake tracking.
+- Keep the join policy with each pending decision. Reject it if the rules change before login, so a reload
+  cannot combine a grant-free decision with a challenge-free session.
 - A session belongs to one Velocity Player instance. Confirm account ID, UUID, name, status and auth_version
-  before accepting a pending login or completing a challenge. Only the owning disconnect may end the session.
+  and recheck name protection before accepting a pending login or completing a challenge. Record each premium
+  join even after a manual unprotect. Only the owning disconnect may end the session. Keep a single deadline
+  per session across reloads. Timeouts and approvals compete for the same challenge. Backend timeouts keep the
+  packet lock until disconnect and reject late frames.
 - Cracked players only ever reach the servers in `servers` and `limbo-servers` (`ProxyListener`): the initial server
   comes from their hostname's `forced-hosts` entry, switches elsewhere are denied, and a kick falls back through the
   hostname's servers, then `servers`, then `limbo-servers`, skipping any that kicked them in the last minute, never
@@ -109,33 +133,73 @@ These are invariants; don't weaken them.
 
 ## Website
 
+- `/security` manages passkeys and one-use recovery codes. `/recover` takes a code in the POST body only.
+  Cookies own GET `/api/credentials` and GET `/api/pending`. Poll pending every three seconds on visible signed-in
+  pages when browser login is enabled. Preview and decide using the same waiting code. A denial consumes the
+  challenge and leaves the game locked until disconnect. Password and browser decisions share that claim.
+- POST endpoints under `/api/` include `passkey-begin`, `passkey-signin`, `passkey-enroll`, `passkey-add`,
+  `passkey-remove`, `recovery-generate`, `recovery-disable` and `recover`. Require the current password for
+  management. Use Yubico WebAuthn with discoverable credentials, user verification, the configured origin and
+  host, and bounded single-use two-minute challenges. Bind enrollment to browser ID, account and auth_version.
+  Accept larger JSON bodies only for WebAuthn responses. Do not log credentials or codes.
+- For the opt-in Chromium virtual authenticator test, run `npm run test:browser` in web with
+  `CRACKAUTH_TEST_WEB_PORT`, `CRACKAUTH_TEST_USER` and `CRACKAUTH_TEST_PASSWORD` set for a fresh disposable
+  account on the packaged website at http://localhost on that port. The test resets its password.
+
 - One column, no site name, always dark (near-black background), loads nothing from other hosts. Page links and the
   account menu appear only once signed in.
-- Pages: `/` (sign in, authorize a join, join pass with countdown), `/invite#<token>`, `/approve#<code>`,
-  `/password`, `/rename`. Tokens and codes sit after `#` so they never reach the server, logs or `Referer`; the
-  invite page strips the token from the address bar after sign-up.
-- JSON API under `/api/`: `GET /api/config`, `/api/session`; `POST /api/invite`, `/api/signup`, `/api/signin`,
-  `/api/signout`, `/api/signout-all`, `/api/play`, `/api/approval`, `/api/approve`, `/api/password`, `/api/rename`.
+- Pages: `/` (sign in, authorize a join, join pass with countdown), `/invite#<token>`, `/reset#<token>`, `/approve#<code>`,
+  `/password`, `/rename`, `/sessions`, `/history`. Fragments keep tokens out of HTTP request URLs and
+  Referer headers. ResetPage strips the fragment on load and only sends the token in JSON POST bodies.
+- JSON API under `/api/`: `GET /api/config`, `/api/session`, `/api/sessions`, `/api/history?before=<id>`; `POST /api/revoke`, `/api/invite`, `/api/signup`, `/api/signin`,
+  `/api/signout`, `/api/signout-all`, `/api/play`, `/api/approval`, `/api/approve`, `/api/password`, `/api/rename`,
+  `/api/reset-link` (preview) and `/api/reset-password` (redeem).
   Every `POST` must be `application/json`, pass the `Origin` check and stay within `web.requests-per-minute` per
   network.
+- Ignore outdated link lookups. Keep each approval decision tied to the code that produced its preview.
+  Clear account-specific forms, passes and approvals on sign-out. Cache only successfully loaded assets.
 - Responses carry a strict CSP (scripts, styles and fonts from the site only), `no-referrer`, `DENY` framing and
   `nosniff`.
 - Sessions: one cookie with a random 256-bit token; only its SHA-256 is stored. `HttpOnly`, `SameSite=Strict`, and
   with an `https://` public URL also `Secure` and named `__Host-crackauth`.
-- Invite tokens are 256 random bits; only the SHA-256 is stored, so a link is shown once.
+- Invite and reset tokens are 256 random bits; only the SHA-256 is stored, so a link is shown once.
 
 ## Database
 
 Tables use the configured prefix (default `crackauth_`); times are epoch milliseconds. The schema is a public
 contract for admins running their own sign-up site (documented in `README.md`), so treat changes as breaking.
 
+- `SqlDatabase` owns migration readiness for all callers. `SqlSchema` checks the existing version before DDL,
+  quotes the schema table even with an empty prefix, and checks JDBC index metadata before creating indexes.
+  `SqlAccess` manages browser sessions, grants and remembered networks. Scan all valid grants in bounded
+  pages, newest first. Group and forget remembered addresses by the configured prefix.
 - Schema 4 adds `accounts.auth_version` and `retired_players(player_id)`. Reserve player IDs on deletion and
   check both live and retired IDs on allocation. Earlier deletions are unknowable without external records.
 - Lock the account row for issuance and revocation. Reject stale auth_version on delayed writes. Bans, deletes,
   password resets and global sign-outs clear grants, remembered logins and browser sessions atomically.
   Website password changes retain only the requesting browser. Disconnect the local game on revocation.
-  Hash upgrades compare the old hash under lock and leave access intact.
-- Web audit logs use server-selected actions, account identity and status only. Never log request bodies.
+  Renames compare the original account ID, exact name, status and auth_version under lock.
+  Hash upgrades compare the old hash under lock and leave access intact. Preserve higher Argon2 cost parameters.
+- Schema 5 adds `audit_log`. Scope history by immutable account ID. Only the admin command can query the
+  global log. Use descending exclusive ID cursors, with 20 events per web page and 10 per admin page.
+  Apply `audit-retention-days` (default 30) on reads and in the periodic purge, even after account deletion.
+  Best-effort writes must never undo an action. Never store raw command text, tokens, passwords, approval codes
+  or request bodies. Web responses omit admin identity and audit subjects.
+- Schema 7 adds passkeys, recovery_codes, invite_networks and optional invite restrictions. Check and
+  advance a key's signature counter in the session transaction. Lock account and browser for credential edits.
+  Store only hashes of recovery codes. Redeem under the account lock and revoke access just like a reset link.
+  Recovery clears passkeys and spends one code. Administrative reset and deletion clear both sets. A password
+  change clears codes and keeps passkeys. Lock the invite before enforcing exact name, lifetime uses and
+  hashed per-prefix counters. Roll all three back together on a failed sign-up.
+- Schema 6 adds `password_resets`. Only admins issue links, one per active account, for 15 minutes.
+  Require a running website listener before issuing a link. Lock the account before replacing or spending
+  the token. Recheck name, version and expiry after hashing.
+  The conditional spend, password update and global revocation must commit together. Clear links on all
+  global revocations. Never create a session on redemption. Audit the link owner, even if a different
+  account is signed in. Keep console output private.
+- Session lists derive ownership from the resolved cookie. POST /api/revoke takes a string id and a kind
+  (browser, network, grant, game). Match the active row AND account in the delete. Game IDs are random per
+  connection and independent of approval codes. Only disconnect the exact game on this proxy.
 - Addresses are 4 bytes (IPv4) or 16 bytes (IPv6); IPv4-mapped IPv6 is stored as 4 bytes.
 - `status` other than `ACTIVE` counts as disabled.
 - Password hashes are PHC strings. CrackAuth writes Argon2id; it accepts Argon2i/d and bcrypt and rehashes them (and

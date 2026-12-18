@@ -31,6 +31,12 @@ public final class NameGuard {
         store.protectName(name, id, now);
     }
 
+    /** The first lookup after a manual release must check Mojang again. */
+    public boolean unprotect(String name) throws StoreException {
+        premium.forget(name);
+        return store.unprotectName(Usernames.key(name));
+    }
+
     public PremiumNames premium() {
         return premium;
     }

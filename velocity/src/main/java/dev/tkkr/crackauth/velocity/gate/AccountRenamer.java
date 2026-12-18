@@ -54,10 +54,11 @@ public final class AccountRenamer {
             case FREE -> {
             }
         }
-        return switch (store.rename(account.id(), username)) {
+        return switch (store.rename(account, username)) {
             case RENAMED -> store.findById(account.id())
                     .map(renamed -> new Result(200, "Renamed to " + username + ".", renamed))
                     .orElseGet(() -> Result.error(404, "That account doesn't exist any more."));
+            case STALE -> Result.error(409, "Account changed. Please sign in again.");
             case NAME_TAKEN -> Result.error(409, "That name is taken.");
             case NOT_FOUND -> Result.error(404, "That account doesn't exist any more.");
         };

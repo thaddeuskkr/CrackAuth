@@ -17,10 +17,20 @@ def release_plan(mod_targets):
     if len(project_names) != len(set(project_names)):
         raise ValueError("Duplicate target in gradle/mod-targets.json")
 
+    # Check patch versions alongside their minor release, then upload just the minor's jar.
+    groups = {}
+    for target in targets:
+        if not re.fullmatch(r"[a-z]+-\d+\.\d+(?:\.\d+)?", target):
+            raise ValueError(f"Invalid Minecraft target: {target}")
+        minor = ".".join(target.split(".")[:2])
+        if minor not in targets:
+            raise ValueError(f"Missing release target for {target}: {minor}")
+        groups.setdefault(minor, []).append(f":{target}")
+
     return {
         "include": [
             {"name": "velocity", "projects": ":common :velocity"},
-            *({"name": target, "projects": f":{target}"} for target in targets),
+            *({"name": minor, "projects": " ".join(projects)} for minor, projects in groups.items()),
         ]
     }
 

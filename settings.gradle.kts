@@ -20,12 +20,14 @@ dependencyResolutionManagement {
 }
 
 plugins {
+    // NeoForge's asset tooling can require a different JDK from the Minecraft toolchain.
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     id("fabric-loom") version "1.19.7"
 }
 
 rootProject.name = "CrackAuth"
 
-// Each mod loader builds one target per Minecraft minor version, like Moonbase. A target project lives in
+// Each loader has a release target per minor and test targets for specific patches. A target project lives in
 // <loader>/targets/<minecraft> and shares <loader>/build.gradle.kts. The targets are listed in gradle/mod-targets.json,
 // which CI reads too.
 val modTargets = (JsonSlurper().parseText(
@@ -42,7 +44,14 @@ require(projectNames.size == projectNames.toSet().size) { "Duplicate target in g
 val buildProjects = providers.gradleProperty("releaseBuildProjects").orNull?.let { projects ->
     val names = projects.trim().split(Regex("\\s+")).map { it.removePrefix(":") }.toSet()
     require(names.all { it in projectNames }) { "Unknown build projects: ${names - projectNames.toSet()}" }
-    if ("velocity" in names) names + "common" else names
+    // A patch-only selection still stages the jar that ships for its minor.
+    names + names.map { name ->
+        when {
+            name == "velocity" -> "common"
+            name.count { it == '.' } == 2 -> name.substringBeforeLast('.')
+            else -> name
+        }
+    }
 } ?: projectNames.toSet()
 
 include(listOf("common", "velocity").filter { it in buildProjects })

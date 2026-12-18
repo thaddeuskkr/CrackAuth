@@ -29,7 +29,10 @@ subprojects {
     }
 }
 
-val releaseProjects = subprojects.filter { it.name != "common" }
+// Patch projects run checks only. Publish a single jar built against the minor's original release.
+val releaseProjects = subprojects.filter { project ->
+    project.name == "velocity" || project.name.count { it == '.' } == 1
+}
 tasks.register<Sync>("releaseArtifacts") {
     group = "build"
     description = "Stages the CrackAuth runtime jars in build/releases."

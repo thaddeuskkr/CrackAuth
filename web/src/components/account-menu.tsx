@@ -1,4 +1,4 @@
-import { ChevronDown, KeyRound, LogOut, MonitorX, PencilLine } from "lucide-react"
+import { ChevronDown, ShieldCheck, History, MonitorSmartphone, KeyRound, LogOut, MonitorX, PencilLine } from "lucide-react"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -30,6 +30,19 @@ export function AccountMenu({ onNotice }: { onNotice: (result: { ok: boolean; me
         <DropdownMenuLabel className="font-normal text-muted-foreground">
           Signed in as <span className="font-semibold text-foreground">{account.username}</span>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => navigate("/security")}>
+          <ShieldCheck aria-hidden />
+          Account security
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate("/sessions")}>
+          <MonitorSmartphone aria-hidden />
+          Sessions
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate("/history")}>
+          <History aria-hidden />
+          Login history
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {account.canRename && (
           <DropdownMenuItem onSelect={() => navigate("/rename")}>

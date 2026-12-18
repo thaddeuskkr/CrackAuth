@@ -3,12 +3,12 @@ plugins {
     id("net.neoforged.moddev")
 }
 
-// One target per Minecraft minor version, built against the NeoForge release Moonbase's NeoForge targets use, and
-// accepting that minor's later patch releases.
+// One release jar per Minecraft minor version plus compatibility checks on newer patches.
 val minecraftVersion = project.name.removePrefix("neoforge-")
 val neoForgeVersion = when (minecraftVersion) {
     "26.3" -> "26.3.0.119"
     "26.4" -> "26.4.0.4-beta"
+    "26.4.1" -> "26.4.1.0-beta"
     else -> error("Unsupported NeoForge target: $minecraftVersion")
 }
 val minecraftVersionRange = minecraftVersion.split('.').let { (major, minor) -> "[$major.$minor,$major.${minor.toInt() + 1})" }

@@ -62,6 +62,20 @@ class SecurityHelpersTest {
     }
 
     @Test
+    void reducingThenRestoringTheRateLimitKeepsRecentAttempts() {
+        RateLimiter limiter = new RateLimiter(3);
+        assertTrue(limiter.tryAcquire("a", 0));
+        assertTrue(limiter.tryAcquire("a", 1));
+        assertTrue(limiter.tryAcquire("a", 2));
+        limiter.reconfigure(1);
+        assertFalse(limiter.tryAcquire("a", 3));
+        limiter.reconfigure(3);
+        assertFalse(limiter.tryAcquire("a", 4));
+        assertTrue(limiter.tryAcquire("a", 60_000));
+        assertFalse(limiter.tryAcquire("a", 60_000));
+    }
+
+    @Test
     void lockoutsLockAPairAfterTooManyFailures() {
         Lockouts lockouts = new Lockouts(3, Duration.ofMinutes(15));
 

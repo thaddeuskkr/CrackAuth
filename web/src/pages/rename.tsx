@@ -7,18 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { useAccount } from "@/lib/account"
-import { type Account, api, type SiteConfig } from "@/lib/api"
+import { type Account, api, NAME_PATTERN, type SiteConfig } from "@/lib/api"
 import { navigate } from "@/lib/router"
 
-const NAME = /^[A-Za-z0-9_]{3,16}$/
-
 export function RenamePage({ config }: { config: SiteConfig }) {
-  const { account, setAccount } = useAccount()
-  const [username, setUsername] = useState("")
-  const [password, setPassword] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
-
+  const { account } = useAccount()
   if (!account) {
     return (
       <SignInForm
@@ -28,6 +21,16 @@ export function RenamePage({ config }: { config: SiteConfig }) {
       />
     )
   }
+
+  return <RenameForm account={account} config={config} />
+}
+
+function RenameForm({ account, config }: { account: Account; config: SiteConfig }) {
+  const { setAccount } = useAccount()
+  const [username, setUsername] = useState("")
+  const [password, setPassword] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
 
   if (result?.ok) {
     return (
@@ -58,7 +61,7 @@ export function RenamePage({ config }: { config: SiteConfig }) {
     )
   }
 
-  const nameValid = NAME.test(username)
+  const nameValid = NAME_PATTERN.test(username)
   const ready = nameValid && username !== account.username && password.length > 0 && !busy
 
   async function submit(event: React.FormEvent) {
@@ -72,7 +75,7 @@ export function RenamePage({ config }: { config: SiteConfig }) {
     if (response.ok) {
       setUsername("")
       setPassword("")
-      setAccount({ ...account!, ...response.data })
+      setAccount((current) => current === account ? { ...account, ...response.data } : current)
     }
   }
 

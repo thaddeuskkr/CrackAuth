@@ -217,7 +217,8 @@ public final class SettingsLoader {
 
         return new Settings(java.util.Collections.unmodifiableMap(forcedHosts), List.copyOf(servers),
                 List.copyOf(limboServers),
-                unregistered.equals("authenticate"), renames, database, join, web, policy, hashing);
+                unregistered.equals("authenticate"), renames, database, join, web, policy, hashing,
+                Duration.ofDays(config.integer("audit-retention-days", 30, 1, 3650)));
     }
 
     private static String color(String value, String setting) {
@@ -297,24 +298,13 @@ public final class SettingsLoader {
             if (text.equals("off") || text.equals("0")) {
                 return Duration.ZERO;
             }
-            if (!text.matches("(?:\\d{1,6}[mhdw])+")) {
-                throw new IllegalArgumentException(name(key) + " must be off or a length of time such as 12h, 1d or 7d");
+            try {
+                return Durations.parse(text, max).filter(duration -> !duration.isZero()).orElseThrow(
+                        () -> new IllegalArgumentException("Expected a duration"));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(name(key) + " must be off or between 1m and " + max.toDays()
+                        + "d, such as 12h, 1d or 7d", e);
             }
-            Duration total = Duration.ZERO;
-            java.util.regex.Matcher part = java.util.regex.Pattern.compile("(\\d+)([mhdw])").matcher(text);
-            while (part.find()) {
-                long amount = Long.parseLong(part.group(1));
-                total = total.plus(switch (part.group(2)) {
-                    case "m" -> Duration.ofMinutes(amount);
-                    case "h" -> Duration.ofHours(amount);
-                    case "d" -> Duration.ofDays(amount);
-                    default -> Duration.ofDays(amount * 7);
-                });
-            }
-            if (total.isZero() || total.compareTo(max) > 0) {
-                throw new IllegalArgumentException(name(key) + " must be off or between 1m and " + max.toDays() + "d");
-            }
-            return total;
         }
 
         List<String> strings(String key) {

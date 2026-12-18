@@ -1,5 +1,7 @@
 package dev.tkkr.crackauth.velocity.config;
 
+import dev.tkkr.crackauth.velocity.security.AddressPrefix;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +22,8 @@ public record Settings(
         Join join,
         Web web,
         PasswordPolicy passwordPolicy,
-        Hashing hashing
+        Hashing hashing,
+        Duration auditRetention
 ) {
     /** When players may change their account's name on the website. Administrators always can. */
     public enum Renames {
@@ -49,6 +52,10 @@ public record Settings(
             /** How long a login in game lets later joins from the same network skip it; zero for never. */
             Duration rememberLogin
     ) {
+        public AddressPrefix prefix() {
+            return new AddressPrefix(ipv4Prefix, ipv6Prefix);
+        }
+
         /** Whether players have to do anything in game before they can play. */
         public boolean requireLogin() {
             return !loginMethods.isEmpty();

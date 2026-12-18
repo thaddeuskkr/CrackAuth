@@ -180,6 +180,27 @@ class JoinGateTest {
     }
 
     @Test
+    void protectingAWaitingNameCancelsLoginAndReleasingItRechecksOwnership() throws Exception {
+        grant(approved("Steve"), HOME);
+        var offline = assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME));
+        var sessions = new Sessions();
+        sessions.expect(offline, 0);
+        var session = sessions.start(offline.account().playerId(), "Steve", offline.address(), settings.join(), 1)
+                .orElseThrow();
+        assertTrue(gate.current(session));
+        var names = new NameGuard(store, premium);
+        store.protectName("Steve", new java.util.UUID(0, 0), 2);
+        assertFalse(gate.current(session));
+        premium.answers.put("Steve", PremiumNames.Answer.PREMIUM);
+        assertTrue(names.unprotect("sTEVE"));
+        authenticated(decide(HOST, "Steve", HOME));
+        names.premiumJoined("Steve", java.util.UUID.randomUUID(), 3);
+        assertTrue(names.unprotect("Steve"));
+        names.premiumJoined("Steve", java.util.UUID.randomUUID(), 4);
+        assertTrue(store.nameProtected("steve"));
+    }
+
+    @Test
     void anUnreachableMojangAlwaysFailsClosed() throws Exception {
         grant(approved("Steve"), HOME);
         premium.fallback = PremiumNames.Answer.UNKNOWN;
@@ -243,7 +264,7 @@ class JoinGateTest {
         grant(id, HOME);
         assertFalse(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)).remembered());
 
-        store.rememberLogin(id, 0, AddressPrefix.canonical(HOME), System.currentTimeMillis() + 60_000, 0);
+        store.rememberLogin(id, 0, AddressPrefix.canonical(HOME), settings.join().prefix(), System.currentTimeMillis() + 60_000, 0);
         grant(id, HOME);
         assertTrue(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)).remembered());
         // It never replaces the web grant: without one the join is still refused.
@@ -255,5 +276,22 @@ class JoinGateTest {
         configure(config -> TestSupport.section(config, "join").put("remember-login", "off"));
         grant(id, HOME);
         assertFalse(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)).remembered());
+    }
+
+    @Test
+    void aReloadCannotCombineGrantFreeAndChallengeFreePolicies() throws Exception {
+        configure(config -> section(config, "join").put("require-web-grant", false));
+        long id = approved("Steve");
+        var sessions = new Sessions();
+        var first = assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME));
+        sessions.expect(first, 0);
+        configure(config -> section(config, "join").put("login-methods", java.util.List.of()));
+        var player = first.account().playerId();
+        assertTrue(sessions.start(player, "Steve", first.address(), settings.join(), 1).isEmpty());
+        assertTrue(sessions.get(player).isEmpty());
+        assertEquals("no-grant", denial(decide(HOST, "Steve", HOME)));
+        grant(id, HOME);
+        sessions.expect(assertInstanceOf(JoinGate.Offline.class, decide(HOST, "Steve", HOME)), 2);
+        assertTrue(sessions.start(player, "Steve", first.address(), settings.join(), 3).orElseThrow().authenticated());
     }
 }

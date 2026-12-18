@@ -2,11 +2,9 @@ package dev.tkkr.crackauth.velocity.config;
 
 import org.junit.jupiter.api.Test;
 
-import java.security.SecureRandom;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PasswordPolicyTest {
     private static final PasswordPolicy STRICT = new PasswordPolicy(12, 20, true, true, true, true, true);
@@ -33,16 +31,5 @@ class PasswordPolicyTest {
     void countsCharactersNotUtf16Units() {
         PasswordPolicy policy = new PasswordPolicy(4, 4, false, false, false, false, false);
         assertEquals(List.of(), policy.problems("Steve", "🙂🙂🙂🙂"));
-    }
-
-    @Test
-    void generatedPasswordsMeetThePolicy() {
-        SecureRandom random = new SecureRandom();
-        for (int i = 0; i < 200; i++) {
-            String password = STRICT.generate(random);
-            assertTrue(STRICT.problems("Steve", password).isEmpty(), password);
-        }
-        PasswordPolicy exact = new PasswordPolicy(30, 30, false, false, false, false, false);
-        assertEquals(30, exact.generate(random).length());
     }
 }

@@ -5,7 +5,7 @@ import { type Account, api } from "@/lib/api"
 type AccountState = {
   /** undefined while checking, null when signed out. */
   account: Account | null | undefined
-  setAccount: (account: Account | null) => void
+  setAccount: React.Dispatch<React.SetStateAction<Account | null | undefined>>
   signOut: (everywhere?: boolean) => Promise<{ ok: boolean; message: string }>
 }
 

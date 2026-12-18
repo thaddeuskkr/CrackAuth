@@ -35,11 +35,37 @@ public final class Diagnostics {
             }
         }
 
+        var probe = doctor && plugin.webRunning() && config.web().enabled() ? plugin.website().probe() : null;
+        long started = System.nanoTime();
         boolean database;
         try {
             database = plugin.store().healthy();
         } catch (StoreException e) {
             database = false;
+        }
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        if (doctor) {
+            if (plugin.store().migrated()) {
+                lines.add(messages.render("health.latency", Map.of("ms", Long.toString(elapsed))));
+            }
+            plugin.store().pool().ifPresent(pool -> lines.add(messages.render("health.pool", Map.of(
+                    "active", Integer.toString(pool.active()), "idle", Integer.toString(pool.idle()),
+                    "waiting", Integer.toString(pool.waiting()), "max", Integer.toString(pool.maximum())))));
+            for (String alias : List.of("login", "crackauth", "cauth")) {
+                var meta = plugin.proxy().getCommandManager().getCommandMeta(alias);
+                if (meta == null || meta.getPlugin() != plugin) {
+                    lines.add(messages.render("health.command-conflict", Map.of("command", alias)));
+                }
+            }
+            for (String id : List.of("authme", "authmevelocity", "limboauth", "openlogin", "fastlogin", "nlogin")) {
+                if (plugin.proxy().getPluginManager().isLoaded(id)) {
+                    lines.add(messages.render("health.auth-plugin", Map.of("plugin", id)));
+                }
+            }
+            if (probe != null) {
+                lines.add(messages.render("health.probe-" + probe.join().name().toLowerCase(Locale.ROOT),
+                        Map.of("header", config.web().clientAddressHeader())));
+            }
         }
         lines.add(messages.render(database ? "health.database" : "health.database-error"));
         lines.add(messages.render(plugin.bridge() == null ? "health.secret-error" : "health.protocol",
@@ -69,6 +95,11 @@ public final class Diagnostics {
             if (config.limboServer(name)) {
                 lines.add(messages.render("health.limbo", server));
                 continue;
+            }
+            if (doctor && plugin.bridge() != null) {
+                var totals = plugin.bridge().totals(name);
+                lines.add(messages.render("health.totals", Map.of("server", name,
+                        "confirmed", Long.toString(totals.confirmed()), "failed", Long.toString(totals.failed()))));
             }
             var last = plugin.bridge() == null ? null : plugin.bridge().last(name);
             if (last == null) {

@@ -30,6 +30,22 @@ class LockedPacketsTest {
     }
 
     @Test
+    void timeoutDoesNotOpenThePacketGateWhileDisconnecting() {
+        UUID player = UUID.randomUUID();
+        Locks.Lock lock = new Locks.Lock(0, 0, 0, 0, 0, 100);
+        Locks.lock(player, lock);
+        try {
+            assertFalse(lock.expired(1099, 1000));
+            assertTrue(lock.expired(1100, 1000));
+            lock.disconnecting = true;
+            assertTrue(lock.expired(1099, 1000));
+            assertTrue(LockedPackets.drop(player, new ServerboundSetCarriedItemPacket(3)));
+        } finally {
+            Locks.unlock(player);
+        }
+    }
+
+    @Test
     void locksTrackPlayers() {
         UUID player = UUID.randomUUID();
         assertFalse(Locks.locked(player));

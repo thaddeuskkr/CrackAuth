@@ -46,6 +46,17 @@ public final class PasswordHasher {
     }
 
     public String hash(String password) {
+        return hash(password, memoryKib, iterations, parallelism);
+    }
+
+    /** Preserve higher imported costs when a different parameter or the algorithm needs upgrading. */
+    public String upgradedHash(String password, String stored) {
+        Phc old = Phc.parse(stored);
+        return old == null ? hash(password) : hash(password, Math.max(memoryKib, old.memoryKib),
+                Math.max(iterations, old.iterations), Math.max(parallelism, old.parallelism));
+    }
+
+    private String hash(String password, int memoryKib, int iterations, int parallelism) {
         byte[] salt = new byte[SALT_BYTES];
         random.nextBytes(salt);
         byte[] hash = argon2(Argon2Parameters.ARGON2_id, Argon2Parameters.ARGON2_VERSION_13, memoryKib, iterations,
@@ -80,8 +91,8 @@ public final class PasswordHasher {
     public boolean needsRehash(String stored) {
         Phc phc = Phc.parse(stored);
         return phc == null || phc.type != Argon2Parameters.ARGON2_id || phc.version != Argon2Parameters.ARGON2_VERSION_13
-                || phc.memoryKib != memoryKib || phc.iterations != iterations || phc.parallelism != parallelism
-                || phc.salt.length < SALT_BYTES || phc.hash.length != HASH_BYTES;
+                || phc.memoryKib < memoryKib || phc.iterations < iterations || phc.parallelism < parallelism
+                || phc.salt.length < SALT_BYTES || phc.hash.length < HASH_BYTES;
     }
 
     private static boolean verifyBcrypt(String password, String stored) {

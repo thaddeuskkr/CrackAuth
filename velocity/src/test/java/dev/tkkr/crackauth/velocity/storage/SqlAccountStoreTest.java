@@ -22,10 +22,86 @@ class SqlAccountStoreTest {
     }
 
     @Test
+    void resetLinksExpireAndReplacementAndRevocationInvalidateOutstandingLinks() throws Exception {
+        long id = TestSupport.account(store, "Steve", "old", Account.Status.ACTIVE);
+        String first = "a".repeat(64);
+        String next = "b".repeat(64);
+        Account original = store.issueReset("steve", first, 100).orElseThrow();
+        assertTrue(store.findReset(first, 99).isPresent());
+        assertTrue(store.findReset(first, 100).isEmpty());
+        assertFalse(store.redeemReset(original, first, "expired"));
+        store.purge(100);
+        assertTrue(store.findReset(first, 0).isEmpty());
+
+        store.issueReset("steve", first, Long.MAX_VALUE);
+        store.issueReset("steve", next, Long.MAX_VALUE);
+        assertFalse(store.redeemReset(original, first, "replaced"));
+        assertEquals(original, store.findReset(next, 1).orElseThrow());
+        store.revokeAccess(id);
+        assertTrue(store.findReset(next, 1).isEmpty());
+        store.issueReset("steve", first, Long.MAX_VALUE);
+        store.changeStatus("steve", Account.Status.DISABLED);
+        assertTrue(store.issueReset("steve", next, Long.MAX_VALUE).isEmpty());
+        store.changeStatus("steve", Account.Status.ACTIVE);
+        assertTrue(store.findReset(first, 1).isEmpty());
+        store.issueReset("steve", first, Long.MAX_VALUE);
+        store.changePassword(id, "changed", store.findById(id).orElseThrow().authVersion(), null);
+        assertTrue(store.findReset(first, 1).isEmpty());
+        store.issueReset("steve", next, Long.MAX_VALUE);
+        assertTrue(store.deleteAccount("steve").isPresent());
+        TestSupport.account(store, "Steve", "another", Account.Status.ACTIVE);
+        assertTrue(store.findReset(next, 1).isEmpty());
+    }
+
+    @Test
+    void failedUpdateRollsBackTokenConsumptionAndRenameRequiresANewPolicyCheck() throws Exception {
+        long id = TestSupport.account(store, "Steve", "old", Account.Status.ACTIVE);
+        String hash = "a".repeat(64);
+        Account before = store.issueReset("steve", hash, Long.MAX_VALUE).orElseThrow();
+        assertThrows(StoreException.class, () -> store.redeemReset(before, hash, null));
+        assertEquals(before, store.findReset(hash, 1).orElseThrow());
+        store.rename(store.findById(id).orElseThrow(), "Alex");
+        assertFalse(store.redeemReset(before, hash, "stale"));
+        Account renamed = store.findReset(hash, 1).orElseThrow();
+        assertEquals("Alex", renamed.username());
+        assertTrue(store.redeemReset(renamed, hash, "updated"));
+    }
+
+    @Test
+    void onlyOneConcurrentResetCanChangeThePasswordAndRevokeAccess() throws Exception {
+        long id = TestSupport.account(store, "Steve", "old", Account.Status.ACTIVE);
+        String hash = "a".repeat(64);
+        Account original = store.issueReset("steve", hash, Long.MAX_VALUE).orElseThrow();
+        byte[] address = ip("203.0.113.7");
+        store.createGrant(id, 0, address, Long.MAX_VALUE, 0);
+        store.rememberLogin(id, 0, address, new AddressPrefix(32, 64), Long.MAX_VALUE, 0);
+        store.createWebSession("b".repeat(64), id, 0, Long.MAX_VALUE, true, null, null, 0);
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var left = pool.submit(() -> {
+                start.await();
+                return store.redeemReset(original, hash, "left");
+            });
+            var right = pool.submit(() -> {
+                start.await();
+                return store.redeemReset(original, hash, "right");
+            });
+            assertNotEquals(left.get(), right.get());
+            Account current = store.findById(id).orElseThrow();
+            assertEquals(left.get() ? "left" : "right", current.passwordHash());
+            assertEquals(1, current.authVersion());
+        }
+        assertFalse(store.loginRemembered(id, address, Arrays::equals, 1));
+        assertFalse(store.consumeGrant(id, address, Arrays::equals, 1));
+        assertEquals(0, store.countWebSessions(id, 1));
+        assertTrue(store.findReset(hash, 1).isEmpty());
+    }
+
+    @Test
     void retiredIdsAreNeverReassignedEvenAfterRenameAndRestart() throws Exception {
         long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
-        store.rename(id, "Alex");
-        assertTrue(store.delete("alex"));
+        store.rename(store.findById(id).orElseThrow(), "Alex");
+        assertTrue(store.deleteAccount("alex").isPresent());
         store.migrate();
         long next = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
         var player = store.findById(next).orElseThrow().playerId();
@@ -38,14 +114,14 @@ class SqlAccountStoreTest {
         long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
         byte[] address = ip("203.0.113.7");
         store.createGrant(id, 0, address, 100, 0);
-        store.rememberLogin(id, 0, address, 100, 0);
+        store.rememberLogin(id, 0, address, new AddressPrefix(32, 64), 100, 0);
         store.createWebSession("a".repeat(64), id, 0, 100, true, null, null, 0);
-        store.setStatus("steve", Account.Status.DISABLED);
-        store.setStatus("steve", Account.Status.ACTIVE);
+        store.changeStatus("steve", Account.Status.DISABLED);
+        store.changeStatus("steve", Account.Status.ACTIVE);
         assertFalse(store.consumeGrant(id, address, Arrays::equals, 1));
         assertFalse(store.loginRemembered(id, address, Arrays::equals, 1));
         assertEquals(0, store.countWebSessions(id, 1));
-        assertThrows(StoreException.class, () -> store.rememberLogin(id, 0, address, 100, 1));
+        assertThrows(StoreException.class, () -> store.rememberLogin(id, 0, address, new AddressPrefix(32, 64), 100, 1));
         assertThrows(StoreException.class, () -> store.createGrant(id, 0, address, 100, 1));
         assertThrows(StoreException.class, () ->
                 store.createWebSession("b".repeat(64), id, 0, 100, true, null, null, 1));
@@ -57,17 +133,57 @@ class SqlAccountStoreTest {
         Account original = store.findById(id).orElseThrow();
         byte[] address = ip("203.0.113.7");
         store.createGrant(id, 0, address, 100, 0);
-        store.rememberLogin(id, 0, address, 100, 0);
+        store.rememberLogin(id, 0, address, new AddressPrefix(32, 64), 100, 0);
         store.createWebSession("a".repeat(64), id, 0, 100, true, null, null, 0);
         assertTrue(store.rehash(original, "upgraded"));
         assertTrue(store.loginRemembered(id, address, Arrays::equals, 1));
         assertTrue(store.consumeGrant(id, address, Arrays::equals, 1));
         assertEquals(1, store.countWebSessions(id, 1));
         Account upgraded = store.findById(id).orElseThrow();
-        assertTrue(store.setPassword(id, "reset"));
+        assertTrue(store.changePassword(id, "reset", store.findById(id).orElseThrow().authVersion(), null) != null);
         assertFalse(store.rehash(upgraded, "stale"));
         assertEquals(0, store.countWebSessions(id, 1));
         assertEquals("reset", store.findById(id).orElseThrow().passwordHash());
+    }
+
+    @Test
+    void revocationIsScopedToAccountTypeAndActiveRow() throws Exception {
+        long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        long other = TestSupport.account(store, "Alex", "hash", Account.Status.ACTIVE);
+        var prefix = new AddressPrefix(24, 64);
+        byte[] home = ip("203.0.113.7");
+        store.rememberLogin(id, 0, home, new AddressPrefix(32, 64), 500, 1);
+        store.createGrant(id, 0, home, 500, 1);
+        store.createWebSession("a".repeat(64), id, 0, 10, false, null, null, 1);
+        assertEquals(2, store.access(id, prefix, 10).size());
+        for (var entry : store.access(id, prefix, 10)) {
+            assertEquals("203.0.113.0/24", entry.address());
+            assertFalse(store.revokeOne(other, entry.kind(), entry.id(), prefix, 10));
+            assertTrue(store.revokeOne(id, entry.kind(), entry.id(), prefix, 10));
+            assertFalse(store.revokeOne(id, entry.kind(), entry.id(), prefix, 10));
+        }
+        assertFalse(store.loginRemembered(id, home, prefix::matches, 11));
+        assertFalse(store.consumeGrant(id, home, prefix::matches, 11));
+        store.createGrant(id, 0, home, 500, 20);
+        assertTrue(store.consumeGrant(id, home, prefix::matches, 21));
+        assertTrue(store.access(id, prefix, 22).isEmpty());
+    }
+
+    @Test
+    void auditPaginationRetentionAndNameReuseRespectAccountIdentity() throws Exception {
+        long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        for (int i = 0; i < 25; i++) {
+            store.appendAudit(new Audit(0, i, id, "game", "Steve", "game-browser", 200, "127.0.0.1"));
+        }
+        var page = store.audit(id, 0, Long.MAX_VALUE, 20);
+        assertEquals(20, page.size());
+        assertEquals(24, page.getFirst().time());
+        assertEquals(5, store.audit(id, 0, page.getLast().id(), 20).size());
+        assertTrue(store.deleteAccount("steve").isPresent());
+        long next = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        assertTrue(store.audit(next, 0, Long.MAX_VALUE, 20).isEmpty());
+        store.purgeAudit(22);
+        assertEquals(3, store.audit(null, 0, Long.MAX_VALUE, 20).size());
     }
 
     @Test
@@ -84,16 +200,16 @@ class SqlAccountStoreTest {
         Account steve = store.find("steve").orElseThrow();
         assertEquals(Usernames.offlineId("Steve"), steve.playerId());
 
-        assertEquals(AccountStore.RenameResult.RENAMED, store.rename(steve.id(), "Alex"));
+        assertEquals(AccountStore.RenameResult.RENAMED, store.rename(steve, "Alex"));
         Account alex = store.find("alex").orElseThrow();
         assertEquals(steve.playerId(), alex.playerId());
         assertEquals(steve.passwordHash(), alex.passwordHash());
         assertTrue(store.find("steve").isEmpty());
         assertEquals(alex, store.findById(steve.id()).orElseThrow());
 
-        assertEquals(AccountStore.RenameResult.NAME_TAKEN, store.rename(steve.id(), "herobrine"));
-        assertEquals(AccountStore.RenameResult.NOT_FOUND, store.rename(999, "Nobody"));
-        assertEquals(AccountStore.RenameResult.RENAMED, store.rename(steve.id(), "ALEX"));
+        assertEquals(AccountStore.RenameResult.NAME_TAKEN, store.rename(alex, "herobrine"));
+        assertEquals(AccountStore.RenameResult.NOT_FOUND, store.rename(steve, "Nobody"));
+        assertEquals(AccountStore.RenameResult.RENAMED, store.rename(alex, "ALEX"));
         assertEquals("ALEX", store.find("alex").orElseThrow().username());
     }
 
@@ -101,7 +217,7 @@ class SqlAccountStoreTest {
     void aNameFreedByARenameGetsAFreshPlayerId() throws Exception {
         store.createInvite("f".repeat(64), null, null, "console", 0);
         store.create("Steve", "hash", null, "f".repeat(64), 0);
-        store.rename(store.find("steve").orElseThrow().id(), "Alex");
+        store.rename(store.find("steve").orElseThrow(), "Alex");
 
         assertEquals(AccountStore.CreateResult.CREATED, store.create("Steve", "hash", null, "f".repeat(64), 0));
         java.util.UUID fresh = store.find("steve").orElseThrow().playerId();
@@ -139,7 +255,7 @@ class SqlAccountStoreTest {
              java.sql.Statement statement = connection.createStatement();
              java.sql.ResultSet rows = statement.executeQuery("SELECT MAX(version) FROM crackauth_schema")) {
             rows.next();
-            assertEquals(4, rows.getInt(1));
+            assertEquals(7, rows.getInt(1));
         }
     }
 
@@ -210,11 +326,11 @@ class SqlAccountStoreTest {
     void changesStatus() throws Exception {
         TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
 
-        assertTrue(store.setStatus("steve", Account.Status.DISABLED));
+        assertTrue(store.changeStatus("steve", Account.Status.DISABLED).isPresent());
         assertEquals(Account.Status.DISABLED, store.find("steve").orElseThrow().status());
-        assertTrue(store.setStatus("steve", Account.Status.ACTIVE));
+        assertTrue(store.changeStatus("steve", Account.Status.ACTIVE).isPresent());
         assertEquals(Account.Status.ACTIVE, store.find("steve").orElseThrow().status());
-        assertFalse(store.setStatus("nobody", Account.Status.DISABLED));
+        assertFalse(store.changeStatus("nobody", Account.Status.DISABLED).isPresent());
     }
 
     @Test
@@ -251,7 +367,7 @@ class SqlAccountStoreTest {
         long id = store.find("steve").orElseThrow().id();
         store.createGrant(id, 0, ip("203.0.113.7"), 1_000, 0);
 
-        assertTrue(store.setPassword(id, "new"));
+        assertTrue(store.changePassword(id, "new", store.findById(id).orElseThrow().authVersion(), null) != null);
         assertEquals("new", store.find("steve").orElseThrow().passwordHash());
         assertFalse(store.consumeGrant(id, ip("203.0.113.7"), Arrays::equals, 10));
     }
@@ -262,9 +378,9 @@ class SqlAccountStoreTest {
         long id = store.find("steve").orElseThrow().id();
         store.createGrant(id, 0, ip("203.0.113.7"), 1_000, 0);
 
-        assertTrue(store.delete("steve"));
+        assertTrue(store.deleteAccount("steve").isPresent());
         assertTrue(store.find("steve").isEmpty());
-        assertFalse(store.delete("steve"));
+        assertFalse(store.deleteAccount("steve").isPresent());
         assertFalse(store.consumeGrant(id, ip("203.0.113.7"), Arrays::equals, 10));
     }
 
@@ -306,7 +422,7 @@ class SqlAccountStoreTest {
         store.touchWebSession(session, 2000, 600);
         assertEquals(600, store.findWebSession("a".repeat(64), 500).orElseThrow().lastSeenAt());
         assertEquals(2, store.countWebSessions(id, 500));
-        assertEquals(1, store.endWebSessions(id, session));
+        assertTrue(store.revokeOne(id, AccountStore.AccessKind.BROWSER, other, new AddressPrefix(32, 64), 500));
         assertTrue(store.findWebSession("b".repeat(64), 500).isEmpty());
         store.endWebSession(session);
         assertEquals(0, store.countWebSessions(id, 500));
@@ -322,7 +438,7 @@ class SqlAccountStoreTest {
 
         store.purge(500);
         assertTrue(store.findWebSession("b".repeat(64), 50).isEmpty());
-        assertTrue(store.delete("steve"));
+        assertTrue(store.deleteAccount("steve").isPresent());
         assertTrue(store.findWebSession("a".repeat(64), 50).isEmpty());
     }
 
@@ -345,8 +461,8 @@ class SqlAccountStoreTest {
         long steve = store.find("steve").orElseThrow().id();
         long alex = store.find("alex").orElseThrow().id();
         AddressPrefix prefix = new AddressPrefix(32, 64);
-        store.rememberLogin(steve, 0, ip("203.0.113.7"), 1_000, 0);
-        store.rememberLogin(steve, 0, ip("2001:db8:1:2::1"), 1_000, 0);
+        store.rememberLogin(steve, 0, ip("203.0.113.7"), new AddressPrefix(32, 64), 1_000, 0);
+        store.rememberLogin(steve, 0, ip("2001:db8:1:2::1"), new AddressPrefix(32, 64), 1_000, 0);
 
         assertTrue(store.loginRemembered(steve, ip("203.0.113.7"), prefix::matches, 999));
         // Unlike a grant, it works more than once.
@@ -357,9 +473,9 @@ class SqlAccountStoreTest {
         assertFalse(store.loginRemembered(alex, ip("203.0.113.7"), prefix::matches, 10));
 
         // Logging in again from the same address replaces its row rather than adding one.
-        store.rememberLogin(steve, 0, ip("203.0.113.7"), 5_000, 100);
+        store.rememberLogin(steve, 0, ip("203.0.113.7"), new AddressPrefix(32, 64), 5_000, 100);
         assertTrue(store.loginRemembered(steve, ip("203.0.113.7"), prefix::matches, 4_000));
-        assertEquals(2, store.forgetLogins(steve));
+        assertEquals(2, store.revokeAccess(steve).remembered());
         assertFalse(store.loginRemembered(steve, ip("203.0.113.7"), prefix::matches, 10));
     }
 
@@ -368,12 +484,12 @@ class SqlAccountStoreTest {
         TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
         long steve = store.find("steve").orElseThrow().id();
         AddressPrefix prefix = new AddressPrefix(32, 64);
-        store.rememberLogin(steve, 0, ip("203.0.113.7"), 1_000, 0);
-        store.setPassword(steve, "other");
+        store.rememberLogin(steve, 0, ip("203.0.113.7"), new AddressPrefix(32, 64), 1_000, 0);
+        store.changePassword(steve, "other", store.findById(steve).orElseThrow().authVersion(), null);
         assertFalse(store.loginRemembered(steve, ip("203.0.113.7"), prefix::matches, 10));
 
-        store.rememberLogin(steve, 1, ip("203.0.113.7"), 1_000, 0);
-        store.delete("steve");
+        store.rememberLogin(steve, 1, ip("203.0.113.7"), prefix, 1_000, 0);
+        assertTrue(store.deleteAccount("steve").isPresent());
         assertFalse(store.loginRemembered(steve, ip("203.0.113.7"), prefix::matches, 10));
     }
 
@@ -383,11 +499,59 @@ class SqlAccountStoreTest {
         long steve = store.find("steve").orElseThrow().id();
         AddressPrefix prefix = new AddressPrefix(32, 64);
         for (int i = 1; i <= 25; i++) {
-            store.rememberLogin(steve, 0, ip("198.51.100." + i), 1_000, i);
+            store.rememberLogin(steve, 0, ip("198.51.100." + i), new AddressPrefix(32, 64), 1_000, i);
         }
         assertFalse(store.loginRemembered(steve, ip("198.51.100.5"), prefix::matches, 30));
         assertTrue(store.loginRemembered(steve, ip("198.51.100.6"), prefix::matches, 30));
         assertTrue(store.loginRemembered(steve, ip("198.51.100.25"), prefix::matches, 30));
-        assertEquals(20, store.forgetLogins(steve));
+        assertEquals(20, store.revokeAccess(steve).remembered());
+    }
+
+    @Test
+    void aValidGrantCanBeOnALaterPageOfNetworks() throws Exception {
+        long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        byte[] home = ip("203.0.113.7");
+        store.createGrant(id, 0, home, 500, 1);
+        for (int i = 1; i <= 70; i++) {
+            store.createGrant(id, 0, ip("198.51.100." + i), 500, i);
+        }
+        assertTrue(store.consumeGrant(id, home, Arrays::equals, 80));
+        assertFalse(store.consumeGrant(id, home, Arrays::equals, 81));
+    }
+
+    @Test
+    void networkRevocationCoversOverlappingRowsAndPreservesOtherNetworks() throws Exception {
+        long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        var exact = new AddressPrefix(32, 128);
+        var prefix = new AddressPrefix(32, 64);
+        byte[] a = ip("2001:db8::1");
+        byte[] b = ip("2001:db8::2");
+        byte[] other = ip("2001:db8:1::1");
+        store.rememberLogin(id, 0, a, exact, 600, 1);
+        store.rememberLogin(id, 0, b, exact, 500, 2);
+        store.rememberLogin(id, 0, other, exact, 700, 3);
+        var entries = store.access(id, prefix, 5);
+        assertEquals(2, entries.size());
+        var home = entries.stream().filter(row -> row.address().equals(prefix.key(a))).findFirst().orElseThrow();
+        assertEquals(600, home.expires());
+        assertTrue(store.revokeOne(id, home.kind(), home.id(), prefix, 6));
+        assertFalse(store.loginRemembered(id, b, prefix::matches, 7));
+        assertTrue(store.loginRemembered(id, other, prefix::matches, 7));
+        store.rememberLogin(id, 0, a, prefix, 500, 8);
+        store.rememberLogin(id, 0, b, prefix, 600, 9);
+        assertEquals(2, store.access(id, exact, 10).size());
+        assertFalse(store.revokeOne(id, home.kind(), home.id(), prefix, 11));
+    }
+
+    @Test
+    void renameRejectsConcurrentSignoutAndCaseOnlyChanges() throws Exception {
+        long id = TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
+        var before = store.findById(id).orElseThrow();
+        store.revokeAccess(id);
+        assertEquals(AccountStore.RenameResult.STALE, store.rename(before, "Alex"));
+        var current = store.findById(id).orElseThrow();
+        assertEquals(AccountStore.RenameResult.RENAMED, store.rename(current, "STEVE"));
+        assertEquals(AccountStore.RenameResult.STALE, store.rename(current, "Alex"));
+        assertEquals("STEVE", store.findById(id).orElseThrow().username());
     }
 }

@@ -6,6 +6,7 @@ export type LoginMethod = "password" | "browser"
 export type Renames = "never" | "when-taken" | "always"
 
 export type SiteConfig = {
+  passkeys: boolean
   accentColor: string
   renames: Renames
   host: string
@@ -71,7 +72,7 @@ export async function api<T = Record<string, unknown>>(
       data?: T
     } | null
     return {
-      ok: response.ok,
+      ok: response.ok && !!json?.data && typeof json.data === "object" && !Array.isArray(json.data),
       status: response.status,
       message: json?.message ?? FAILED,
       data: (json?.data ?? {}) as T,

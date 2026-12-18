@@ -14,11 +14,13 @@ Each cracked server needs one mod, for its loader and Minecraft version:
 
 | Loader | Minecraft |
 |---|---|
-| Fabric | 26.1, 26.2, 26.3, 26.4 |
-| Forge | 26.3, 26.4 |
-| NeoForge | 26.3, 26.4 |
+| Fabric | 26.1, 26.2, 26.3, 26.4, 26.4.1 |
+| Forge | 26.3, 26.4, 26.4.1 |
+| NeoForge | 26.3, 26.4, 26.4.1 |
 
-Each jar also runs on its version's patch releases (`CrackAuth-Forge-26.3` runs on 26.3.x). Every part needs Java 25.
+Use the **26.4 jar** for Minecraft **26.4.1** on all three loaders. Each minor version has one jar.
+For 26.4.1 use Fabric API for 26.4.1, Forge 68 or NeoForge 26.4.1, and a Velocity build supporting
+protocol 779 (tested with Velocity 4.4.1). Every part needs Java 25.
 
 Jars are on the [releases page](https://github.com/thaddeuskkr/CrackAuth/releases). Each release also has every jar
 without the version in its name, so these links always give the latest release (prereleases excluded):
@@ -39,7 +41,9 @@ newer release exists.
 2. **Join.** The player connects through a cracked hostname, such as `cracked.example.net`, using exactly their
    account name. Every other connection authenticates with Mojang as usual.
 3. **Approve.** The player is frozen until they prove it's them. The game shows a link and an eight-letter code; they
-   approve the connection on the website, where their browser usually stays signed in, so it's one click.
+   can also leave the website open while signed in. A waiting connection appears automatically with its server,
+   address, time and countdown. Check that the code matches your game before clicking **Approve and play**.
+   Choose **Deny and disconnect** for an unexpected request. Only the account being used can see that request.
    - Add `password` to `login-methods` to also allow `/login <password>` in game.
    - With `remember-login` set (such as `7d`), joins from the same network skip this step for that long.
 4. **Play.** The player is unfrozen. They can switch between the cracked `servers`, but never to any other server.
@@ -102,8 +106,11 @@ same name.
 Do this on **every** server in `servers`. The mod is what keeps a player who hasn't logged in yet from moving or
 doing anything; without it, a server can't be listed.
 
-1. Put the CrackAuth jar for your loader and Minecraft version in `mods/` (on Fabric, with Fabric API), alongside your
-   modern forwarding mod, such as Proxy Compatible Forge on Forge.
+1. Put the CrackAuth jar for your loader and Minecraft version in `mods/` (on Fabric, with Fabric API), alongside
+   a Velocity modern forwarding mod for that exact Minecraft version. **Forge 26.4 and 26.4.1** need special care.
+   Proxy Compatible Forge 1.3.1 worked in testing on 26.3 but failed at login on 26.4. Tests on 26.4 and
+   26.4.1 used a separate test-only modern forwarding adapter. Verify forwarding
+   with a real login before opening the server to players.
 2. Keep `online-mode=false` in `server.properties`. Turn the whitelist off, or whitelist the players' UUIDs
    (`/crackauth info <name>` shows them).
 3. Give it the **same** secret: `CRACKAUTH_SECRET`, `CRACKAUTH_SECRET_FILE`, or `config/crackauth-secret.txt`.
@@ -119,8 +126,14 @@ logins will cause disconnects. Older proxies may ignore the new handshake.
 
 Run `/crackauth status` to check database access, the built-in website listener, proxy secret and protocol,
 and the most recent handshake observed on each configured backend since startup. Run `/crackauth doctor`
-to also ping each registered server and check for legacy mods and conflicting login timeouts. These checks
-use the running configuration. They do not test the public HTTPS reverse proxy.
+to also ping registered servers, check for legacy mods and conflicting login timeouts, and see database
+latency, pool usage, command conflicts and other known authentication plugins. Counts of confirmed and
+failed handshakes are local to this proxy and reset on restart.
+
+Doctor sends a three-second HEAD request to the configured public website and checks that the same
+CrackAuth instance answers. Allow HEAD on `/api/config` and preserve query strings and response headers.
+A distinct forwarded address indicates the configured trusted proxy supplied one. Direct connections and
+some local proxy setups can show the same address. Also verify the client address from an external browser.
 
 - **No handshake history** means the proxy has no evidence yet. A successful Minecraft ping only shows
   reachability. Join with an invited account and check for a confirmed login. Limbo servers need no mod.
@@ -203,15 +216,34 @@ for their hostname instead.
 - **expiry:** a duration (`30m`, `12h`, `7d`, `1d12h`), a date (`2026-12-31`), a date and time
   (`2026-12-31 18:00`), or `never`. Times use the proxy's time zone.
 
-Links are shown only once. `/crackauth invites` lists working links and `/crackauth revoke <id>` stops one.
+Optional restrictions follow the uses and expiry. For example,
+
+```text
+/crackauth invite 1 7d --name Steve --description Staff member
+/crackauth invite 20 2w --network 1 --description Friday event
+```
+
+`--name` requires the exact spelling and capitalisation at sign-up. The usual premium-name checks still
+apply. `--network` limits successful sign-ups per network for this link, using the configured IPv4 and IPv6
+prefixes. People sharing an address may share a limit. Changing the prefixes changes how networks are
+counted. `--description` is an optional staff label of up to 128 characters. Keep secrets out of labels.
+
+Links are shown only once. `/crackauth invites` lists working links. Click an ID or use
+`/crackauth inviteinfo <id> [page]` to see its creator, restrictions, uses, expiry, revocation and current
+account names, including renames. Each page shows up to 20 accounts. Deleted accounts still count toward
+the limits. `/crackauth revoke <id>` stops future sign-ups without disabling existing accounts.
 
 ## Configuration
 
-Everything is in `config.yml`; `/crackauth reload` applies changes, except the database, secret and website address,
-which need a restart. New settings from updates are added to your file automatically.
+Run `/crackauth reload` to apply changes to `config.yml` and `messages.yml`. Restart the proxy after changing
+the database, secret or hashing costs, or enabling, disabling or moving the website. New settings are added
+automatically. If join rules change while a player is connecting, they may need to authorize a new join and reconnect.
+Players already waiting for approval keep their original deadline. Reloading the request or login limits
+keeps attempts made within the last minute.
 
 | Key | Default | What it changes |
 |---|---|---|
+| `audit-retention-days` | 30 | Keep security events and their IP addresses for 1–3650 days. |
 | `join.require-web-grant` | false | Players also authorize each join on the website first. |
 | `join.grant-minutes` | 10 | How long an authorization waits for the join. |
 | `join.login-methods` | `[browser]` | How players log in after joining: `browser`, `password`, both, or `[]` (only with `require-web-grant`). |
@@ -263,19 +295,38 @@ To stop other players teleporting to servers only cracked players use with Moonb
 
 ## Commands
 
-`/crackauth` (alias `/cauth`) needs `crackauth.admin` and works from the console. `/crackauth help` lists everything.
+`/crackauth` (alias `/cauth`) works from the console. `crackauth.admin` still grants every command.
+For a limited staff role, grant only the permissions it needs. Help and suggestions follow those permissions.
+
+| Permission | Commands |
+|---|---|
+| `crackauth.admin.invite` | invite, invites, inviteinfo, revoke |
+| `crackauth.admin.moderate` | ban, unban, signout |
+| `crackauth.admin.diagnostics` | status, doctor |
+| `crackauth.admin.protect` | protect, unprotect |
+| `crackauth.admin.reset` | resetpassword |
+| `crackauth.admin.audit` | audit, including the global log |
+| `crackauth.admin.info` | info |
+| `crackauth.admin.policy` | policy |
+| `crackauth.admin.rename` | rename |
+| `crackauth.admin.delete` | delete |
+| `crackauth.admin.reload` | reload |
+
+Treat reset access like access to the account itself. Staff with audit or info access can see IP addresses.
 
 | Command | What it does |
 |---|---|
+| `/crackauth audit [name\|-] [before]` | Show ten recent security events for one account or all accounts. |
 | `/crackauth status` | Shows service status and recent backend handshakes. |
 | `/crackauth doctor` | Checks server reachability, configuration and backend compatibility. |
 | `/crackauth invite [uses] [expiry]` | Creates an invite link. |
 | `/crackauth invites` | Lists working invite links. |
+| `/crackauth inviteinfo <id> [page]` | Shows invite details and accounts created with it. |
 | `/crackauth revoke <id>` | Stops an invite link. |
 | `/crackauth ban <name>` / `unban <name>` | Disables or re-enables an account. |
 | `/crackauth delete <name>` | Deletes an account. |
 | `/crackauth info <name>` | Shows status, UUID, sign-up and last login. |
-| `/crackauth resetpassword <name>` | Sets and shows a new random password and signs the player out everywhere. |
+| `/crackauth resetpassword <name>` | Creates a private, single-use password reset link valid for 15 minutes. |
 | `/crackauth signout <name>` | Disconnects the player, signs every browser out and clears remembered logins and join grants. |
 | `/crackauth rename <name> <new name>` | Renames an account; the player keeps their UUID and data. |
 | `/crackauth protect <name>` / `unprotect <name>` | Reserves a name for Minecraft accounts, or releases it. |
@@ -286,13 +337,64 @@ Players use `/login <password>` when password login is on.
 
 ## Account security
 
+Open **Account security** in your account menu to manage passkeys and recovery codes. Confirm changes
+with your current password.
+
+- **Passkeys** let you sign in to the website with your device's screen lock. You can add up to ten,
+  name each one, see its last use and remove lost devices. After losing a device, also revoke its browser
+  session. Your password still works. Passkeys require a compatible browser and a stable HTTPS domain
+  matching `web.public-url` (or HTTP on localhost for testing). Switch domains only after making sure
+  players can sign in another way. Game approval and join requirements remain in effect.
+- **Recovery codes** come in sets of ten. Download the file and store it privately. Each code works
+  once and can reset the password without an administrator. Generating another set or disabling codes
+  invalidates the whole previous set. You can see how many remain but cannot view them again.
+
+Open your account menu and choose **Sessions** to see where you're signed in. The current browser is marked.
+Browser names are estimated from the device's user agent. Last active times can lag by five minutes.
+You can sign out a browser, forget a remembered network, cancel an unused join pass or disconnect a game
+on this proxy. Forgetting a network removes all remembered addresses within the displayed network.
+Disconnecting the game leaves remembered networks intact. If you don't recognise a session, change your password.
+
+**Login history** shows your browser and game logins, failed attempts and account changes, newest first.
+It includes the address when available and uses your device's local time. A game login means the proxy
+accepted the login. Use `/crackauth doctor` as an administrator to check backend delivery.
+
 **Sign out** ends one browser session. **Sign out everywhere**, bans, deletions and password resets
 disconnect the game on this proxy and clear all browser sessions, remembered logins and join grants.
 Changing a password on the website does the same but keeps the current browser signed in. Unbanning
 an account does not restore old access. Automatic password hash upgrades leave sessions alone.
 
-The proxy log records website sign-ins, account changes, join authorizations, approval decisions and
-sign-outs with their result codes. Restrict access to those logs and set a retention period.
+### Forgotten passwords
+
+Choose **Use a recovery code** on the sign-in page if you saved one. Enter one code and a new
+password, then sign in again. Recovery disconnects the game, clears sessions, passes, remembered logins,
+pending reset links and passkeys, and leaves unused codes valid. Replace the set if anyone else may have it.
+
+A regular password change keeps passkeys and clears recovery codes. An administrator-issued password
+reset clears both on completion. Review passkeys if you suspect someone else accessed the account.
+
+Without a recovery code, ask a server administrator for a reset link. Administrators should verify the player's identity before
+running `/crackauth resetpassword <name>` and send the link privately. Anyone with it can choose the
+account's password. The command requires an active account and a running built-in website.
+
+Open the full link, choose a password and sign in again. The link works once, expires after 15 minutes
+and replaces any previous link. Issuing or opening it leaves existing access unchanged. Completing
+the reset signs the account out everywhere and clears the failed-password lockout for the network
+where you reset it. A password change, global sign-out, ban or deletion cancels
+a pending link. If a link was shared by mistake, use `/crackauth signout <name>` to cancel it.
+
+### Reviewing the audit log
+
+Use `/crackauth audit` for recent events or `/crackauth audit Steve` to follow one account across name
+changes. Click **Older events**, or use `/crackauth audit - 123` for events before #123 across all accounts.
+The command requires `crackauth.admin.audit` or `crackauth.admin`. It shows the time, actor, action, target, result code and IP address
+when available. A result of 200 means success, 401 means authentication failed and 429 indicates a lockout.
+
+The database records website account actions, game authentication attempts, approval decisions, completed
+administrative changes and reload requests. It omits passwords, tokens, approval codes and request bodies.
+History starts at upgrade. Events survive account deletion until the retention period ends. Cleanup runs
+every ten minutes. Shortening retention can permanently remove older entries. The proxy logs a warning
+if it cannot save an event. Protect the database and manage proxy log retention separately.
 
 ## Things to keep in mind
 
@@ -302,7 +404,8 @@ sign-outs with their result codes. Restrict access to those logs and set a reten
 - **Remembered logins and grants are tied to a network.** Anyone on the same network (a shared house, school or
   public Wi-Fi) who knows a player's name could join as them while one is active. Keep `remember-login` short or off
   if that's a concern.
-- **The console log keeps invite links and reset passwords.** Run those commands in game to avoid that.
+- **Console output can retain invite and reset links.** Use a private, encrypted admin connection and
+  restrict access to console logs and chat history.
 - **Keep the secret private.** Anyone with it can unfreeze players.
 
 ## Using your own sign-up site
@@ -310,17 +413,24 @@ sign-outs with their result codes. Restrict access to those logs and set a reten
 You can manage accounts from your own site by writing to CrackAuth's database tables directly. Times are
 milliseconds since the epoch; tables use the prefix `crackauth_` by default.
 
-Back up your database before upgrading. Schema 4 adds a counter and a table automatically. Existing UUIDs
-stay unchanged. Deletions before this upgrade cannot be reconstructed. If you have older deleted players'
+Back up your database before upgrading. Schema 5 adds the audit log and schema 6 adds password
+reset links. Schema 7 adds passkeys, recovery codes and invite restrictions. Upgrades run automatically
+and keep existing UUIDs. If migration fails, account access
+stays closed while the proxy retries. If the database uses a newer schema, upgrade CrackAuth before
+using it with that database. Deletions before schema 4 cannot be reconstructed. If you have older deleted players'
 UUIDs, reserve them before accepting new registrations.
 
+- **`crackauth_password_resets`** holds one pending link per account. Columns are `account_id` (primary key),
+  `token_hash` (unique SHA-256 hex) and `expires_at`.
+- **`crackauth_audit_log`**: `id`, `created_at`, `account_id` (nullable), `actor`, `subject`, `action_name`,
+  `result_code` and `address` (nullable). Direct changes made by other sites are not automatically logged.
 - **`crackauth_retired_players`**: `player_id` (UUID, primary key). Never assign a retired ID to a new account.
   On deletion insert the old ID in this table in the same transaction that removes the account.
 - **`crackauth_accounts`**: `player_id` (UUID, unique, never changes), `username` (exact case), `username_key`
   (lowercase, unique), `password_hash`, `status` (`ACTIVE` or `DISABLED`), `created_at`; optional
   `created_address` and `invite_id`. Set `player_id` explicitly on new accounts. Leave `auth_version` at
-  its default of zero. When revoking access, increment it and clear that account's grants, remembered logins
-  and browser sessions in the same transaction. Use the proxy commands to disconnect active players.
+  its default of zero. When revoking access, increment it and clear that account's grants, remembered logins,
+  browser sessions and password reset links in the same transaction. Use the proxy commands to disconnect active players.
   CrackAuth fills `last_login_at` and `last_login_address`.
 - **`crackauth_join_grants`**: `account_id`, `address` (4 bytes for IPv4, 16 for IPv6; store IPv4-mapped IPv6 as 4
   bytes), `created_at`, `expires_at`. Leave `used_at` NULL.
@@ -329,21 +439,48 @@ UUIDs, reserve them before accepting new registrations.
 - **`crackauth_web_sessions`**: signed-in browsers; `token_hash` is the SHA-256 of the cookie.
 - **`crackauth_protected_names`**: add a row to protect a name.
 - **`crackauth_invites`**: `token_hash` (SHA-256 hex), `max_uses` (NULL for unlimited), `uses`, `expires_at`
-  (NULL for never), `revoked_at`, `created_by`, `created_at`.
+  (NULL for never), `revoked_at`, `created_by`, `created_at`, plus optional `restricted_name`, `network_limit` and
+  `description`. Lock the invite and check all restrictions before spending a use.
+- **`crackauth_invite_networks`** tracks `uses` by `invite_id` and `network_hash` (SHA-256 hex of the decimal
+  invite ID, a colon and the masked network with prefix length, for example `42:192.0.2.0/24`). Update the
+  counter, invite and account atomically. Use the built-in sign-up flow if your site cannot enforce these limits.
+- **`crackauth_passkeys`** stores binary `credential_id`, `user_handle` and COSE `public_key`, plus `account_id`,
+  `sign_count`, `label`, `created_at` and nullable `last_used`.
+- **`crackauth_recovery_codes`** stores only `account_id` and `token_hash` (SHA-256 hex). Delete both credentials
+  and codes on account deletion or administrative password reset. Use the built-in website for registration
+  and recovery.
 
 Passwords are Argon2id PHC strings, as made by PHP's `password_hash($p, PASSWORD_ARGON2ID)`, Python's
-`argon2-cffi` or Node's `argon2`. Argon2i/d and bcrypt are accepted and upgraded on login. Names must match
+`argon2-cffi` or Node's `argon2`. Argon2i/d and bcrypt are accepted and upgraded on login. Automatic upgrades
+keep higher Argon2 memory, iteration and parallelism settings. Names must match
 `[A-Za-z0-9_]{3,16}`.
 
 ## Building
 
-Needs Java 25 and Node.js with npm.
+Needs Java 25 and Node.js with npm. Gradle can download an additional JDK for NeoForge's build tools.
 
 ```bash
 ./gradlew build releaseArtifacts
 ```
 
 The jars land in `build/releases/`.
+
+### Testing a local login
+
+`tests/login.py` runs an opt-in login test against a disposable local Velocity proxy and one backend.
+Use a proxy that supports the Minecraft version being tested (Velocity 4.4.1 works for 26.4 and 26.4.1),
+modern forwarding, the matching CrackAuth jars and secret, a test account with a non-premium name,
+browser approval and `remember-login: off`. Allowlist the account's UUID if required. Use a loopback
+HTTP website with a matching `web.public-url` for this test. Set `CRACKAUTH_TEST_PASSWORD` in your shell.
+
+```bash
+python3 tests/login.py 26.4.1 TestPlayer --host cracked.example.net --proxy-port 25565 --web-port 8765
+```
+
+Run it once per loader and version, with the proxy routing to that backend. It acknowledges the initial
+teleport, checks the locked command tree and matches the live browser request to the in-game code.
+It approves the connection through the website API, rejects a replay, checks that backend commands
+return and disconnects the game via Sessions. It uses Python 3.8 or later and only connects to loopback.
 
 ## License
 

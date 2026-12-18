@@ -106,6 +106,7 @@ public final class CrackAuthBackend {
             Locks.Lock replacement = new Locks.Lock(player.getX(), player.getY(), player.getZ(),
                     player.getYRot(), player.getXRot(), old.lockedAt);
             replacement.helloCount = old.helloCount;
+            replacement.disconnecting = old.disconnecting;
             Locks.lock(id, replacement);
         }
     }
@@ -119,24 +120,23 @@ public final class CrackAuthBackend {
         }
         BackendHandshake handshake = owner.handshake();
         long now = System.currentTimeMillis();
-        if (!Locks.locked(id)) {
+        Locks.Lock lock = Locks.get(id);
+        if (lock == null) {
             byte[] ack = handshake.retry(data, now);
             if (ack != null) {
                 sender.send(player, ack);
             }
             return;
         }
+        if (lock.expired(now, timeoutMillis)) return;
         String refusal = handshake.verify(id, data, now, frames, rotation, nonces);
         if (refusal != null) {
             LOGGER.warn("Refused a CrackAuth frame for {}: {}", player.getGameProfile().name(), refusal);
             return;
         }
-        Locks.Lock lock = Locks.get(player.getUUID());
-        if (Locks.unlock(player.getUUID())) {
-            if (lock != null) {
-                player.connection.teleport(lock.x, lock.y, lock.z, lock.yaw, lock.pitch);
-                resync(player, lock);
-            }
+        if (Locks.unlock(id)) {
+            player.connection.teleport(lock.x, lock.y, lock.z, lock.yaw, lock.pitch);
+            resync(player, lock);
             // The proxy hid every command while the player was locked; send them the full tree now.
             player.level().getServer().getCommands().sendCommands(player);
             sender.send(player, BackendProtocol.acknowledgement(data));
@@ -155,8 +155,10 @@ public final class CrackAuthBackend {
             if (player == null) {
                 continue;
             }
-            if (now - lock.lockedAt > timeoutMillis) {
-                Locks.unlock(entry.getKey());
+            // Disconnect is asynchronous. Keep blocking packets and frames until left() removes the lock.
+            if (lock.disconnecting) continue;
+            if (lock.expired(now, timeoutMillis)) {
+                lock.disconnecting = true;
                 player.connection.disconnect(Component.literal("You didn't log in in time."));
                 continue;
             }

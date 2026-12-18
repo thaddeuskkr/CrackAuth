@@ -5,6 +5,22 @@ import java.util.UUID;
 
 /** Connections waiting in game for their player to approve them on the website. */
 public interface Connections {
+    record Pending(String code, String server) {}
+
+    default Optional<Pending> pending(dev.tkkr.crackauth.velocity.storage.Account account) {
+        return Optional.empty();
+    }
+
+    record Game(String id, String address, long joinedAt, boolean authenticated) {}
+
+    default Optional<Game> game(UUID playerId, long accountId) {
+        return Optional.empty();
+    }
+
+    default boolean disconnect(UUID playerId, long accountId, String connectionId) {
+        return false;
+    }
+
     /** A locked connection, as the approval page describes it. */
     record Waiting(long accountId, String username, byte[] address, long joinedAt, long expiresAt) {
     }

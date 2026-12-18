@@ -16,7 +16,7 @@ type InviteState =
   | { kind: "checking" }
   | { kind: "missing" }
   | { kind: "invalid"; message: string }
-  | { kind: "valid"; usesLeft: number | null; expiresAt: number | null }
+  | { kind: "valid"; username?: string; usesLeft: number | null; expiresAt: number | null }
 
 /** The invite token lives in the URL fragment, which browsers never send to the server. */
 function readToken() {
@@ -24,7 +24,16 @@ function readToken() {
 }
 
 export function InvitePage({ config }: { config: SiteConfig }) {
-  const [token] = useState(readToken)
+  const [token, setToken] = useState(readToken)
+  useEffect(() => {
+    const readLink = () => setToken(readToken())
+    window.addEventListener("hashchange", readLink)
+    return () => window.removeEventListener("hashchange", readLink)
+  }, [])
+  return <InviteForm key={token} config={config} token={token} />
+}
+
+function InviteForm({ config, token }: { config: SiteConfig; token: string }) {
   const [invite, setInvite] = useState<InviteState>(token ? { kind: "checking" } : { kind: "missing" })
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -39,11 +48,12 @@ export function InvitePage({ config }: { config: SiteConfig }) {
   useEffect(() => {
     if (!token) return
     let active = true
-    api<{ usesLeft: number | null; expiresAt: number | null }>("invite", { token }).then((result) => {
+    api<{ username?: string; usesLeft: number | null; expiresAt: number | null }>("invite", { token }).then((result) => {
       if (!active) return
+      if (result.ok && result.data.username) setUsername(result.data.username)
       setInvite(
         result.ok
-          ? { kind: "valid", usesLeft: result.data.usesLeft ?? null, expiresAt: result.data.expiresAt ?? null }
+          ? { kind: "valid", username: result.data.username, usesLeft: result.data.usesLeft ?? null, expiresAt: result.data.expiresAt ?? null }
           : { kind: "invalid", message: result.message }
       )
     })
@@ -109,7 +119,7 @@ export function InvitePage({ config }: { config: SiteConfig }) {
       setPassword("")
       setConfirm("")
       // The link is spent for this browser; drop the token from the address bar and history.
-      window.history.replaceState(null, "", "/invite")
+      if (readToken() === token) window.history.replaceState(null, "", "/invite")
       setCreated(result.data.username ?? username)
       setAccount(result.data)
     } else if (result.status === 404) {
@@ -142,6 +152,7 @@ export function InvitePage({ config }: { config: SiteConfig }) {
           <FieldLabel htmlFor="signup-username">Minecraft name</FieldLabel>
           <Input
             id="signup-username"
+            readOnly={!!invite.username}
             name="username"
             autoComplete="username"
             value={username}

@@ -63,6 +63,49 @@ jobs:
           fi
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
 
+  database:
+    name: Migrate on ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mysql:8.4
+            health: mysqladmin ping -h 127.0.0.1
+          - image: mariadb:11.8
+            health: healthcheck.sh --connect --innodb_initialized
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_DATABASE: crackauth_test
+          MYSQL_USER: crackauth
+          MYSQL_PASSWORD: disposable
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="${{ matrix.health }}"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Exercise schema migration and version checks
+        env:
+          CRACKAUTH_TEST_JDBC: jdbc:mariadb://127.0.0.1:${{ job.services.database.ports[3306] }}/crackauth_test?allowPublicKeyRetrieval=true
+          CRACKAUTH_TEST_DB_USER: crackauth
+          CRACKAUTH_TEST_DB_PASSWORD: disposable
+        run: ./gradlew :velocity:test --tests '*SqlMigrationTest' '-PreleaseBuildProjects=:common :velocity' --no-daemon
+
   build:
     name: Build and test ${{ matrix.name }}
     needs: plan
@@ -99,6 +142,12 @@ jobs:
         env:
           BUILD_PROJECTS: ${{ matrix.projects }}
         run: ./gradlew check releaseArtifacts "-PreleaseBuildProjects=$BUILD_PROJECTS" --no-daemon
+      - name: Test the built website in Chromium
+        if: matrix.name == 'velocity'
+        working-directory: web
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
       - name: Upload the runtime jar
         uses: actions/upload-artifact@v7
         with:
@@ -150,7 +199,7 @@ jobs:
 
   github-release:
     name: Create GitHub release
-    needs: [plan, assemble]
+    needs: [plan, assemble, database]
     if: github.event_name == 'push' && needs.plan.outputs.release_tag != ''
     runs-on: ubuntu-latest
     permissions:

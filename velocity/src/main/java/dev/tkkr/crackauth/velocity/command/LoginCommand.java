@@ -9,6 +9,8 @@ import dev.tkkr.crackauth.velocity.CrackAuthPlugin;
 import dev.tkkr.crackauth.velocity.gate.PasswordLogin;
 import dev.tkkr.crackauth.velocity.gate.Sessions;
 import dev.tkkr.crackauth.velocity.config.Settings;
+import dev.tkkr.crackauth.velocity.security.AddressPrefix;
+import dev.tkkr.crackauth.velocity.storage.Audit;
 import dev.tkkr.crackauth.velocity.storage.StoreException;
 
 import java.util.Map;
@@ -73,9 +75,15 @@ public final class LoginCommand {
         plugin.hashing().execute(() -> {
             try {
                 PasswordLogin.Result result = plugin.login().attempt(session, password, System.currentTimeMillis());
+                if (!(result instanceof PasswordLogin.Success)) {
+                    int status = result instanceof PasswordLogin.LockedOut ? 429
+                            : result instanceof PasswordLogin.AccountGone ? 403 : 401;
+                    Audit.record(plugin.store(), session.accountId(), "game", session.username(), Audit.Action.GAME_PASSWORD,
+                            status, AddressPrefix.fromBytes(session.address()).getHostAddress(), System.currentTimeMillis());
+                }
                 switch (result) {
                     case PasswordLogin.Success ignored ->
-                            plugin.completeLogin(player, session, "login.success", "a password");
+                            plugin.completeLogin(player, session, Settings.LoginMethod.PASSWORD);
                     case PasswordLogin.Wrong wrong -> player.sendMessage(plugin.messages().reply("login.wrong",
                             Map.of("remaining", Integer.toString(wrong.remaining()))));
                     case PasswordLogin.TooMany ignored -> {

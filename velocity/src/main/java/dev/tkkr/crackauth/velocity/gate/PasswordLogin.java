@@ -59,7 +59,8 @@ public final class PasswordLogin {
         Account account = found.get();
         if (hasher.verify(password, account.passwordHash())) {
             lockouts.succeed(session.key(), session.network());
-            if (hasher.needsRehash(account.passwordHash()) && !store.rehash(account, hasher.hash(password))) {
+            if (hasher.needsRehash(account.passwordHash())
+                    && !store.rehash(account, hasher.upgradedHash(password, account.passwordHash()))) {
                 return new AccountGone();
             }
             return new Success();

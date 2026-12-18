@@ -1,6 +1,5 @@
 package dev.tkkr.crackauth.velocity.config;
 
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -18,11 +17,6 @@ public record PasswordPolicy(
     /** One requirement, as the website lists it. */
     public record Rule(String id, String description) {
     }
-
-    private static final String LOWER = "abcdefghijkmnpqrstuvwxyz";
-    private static final String UPPER = "ACDEFGHJKLMNPQRSTUVWXYZ";
-    private static final String DIGITS = "23456789";
-    private static final String SYMBOLS = "!#$%&*+-=?@^_";
 
     public List<Rule> rules() {
         List<Rule> rules = new ArrayList<>();
@@ -70,31 +64,5 @@ public record PasswordPolicy(
             }
         }
         return problems;
-    }
-
-    /** A random password that meets the policy, for administrators resetting one. */
-    public String generate(SecureRandom random) {
-        int length = Math.max(Math.min(Math.max(minLength, 16), maxLength), minLength);
-        List<Character> characters = new ArrayList<>();
-        String all = LOWER + UPPER + DIGITS + (requireSymbol ? SYMBOLS : "");
-        if (requireLowercase) {
-            characters.add(LOWER.charAt(random.nextInt(LOWER.length())));
-        }
-        if (requireUppercase) {
-            characters.add(UPPER.charAt(random.nextInt(UPPER.length())));
-        }
-        if (requireDigit) {
-            characters.add(DIGITS.charAt(random.nextInt(DIGITS.length())));
-        }
-        if (requireSymbol) {
-            characters.add(SYMBOLS.charAt(random.nextInt(SYMBOLS.length())));
-        }
-        while (characters.size() < length) {
-            characters.add(all.charAt(random.nextInt(all.length())));
-        }
-        java.util.Collections.shuffle(characters, random);
-        StringBuilder password = new StringBuilder(length);
-        characters.forEach(password::append);
-        return password.toString();
     }
 }

@@ -26,16 +26,17 @@ import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.gate.JoinGate;
 import dev.tkkr.crackauth.velocity.gate.Sessions;
 import dev.tkkr.crackauth.velocity.security.AddressPrefix;
+import dev.tkkr.crackauth.velocity.storage.Audit;
 import dev.tkkr.crackauth.velocity.storage.StoreException;
 import net.kyori.adventure.text.Component;
 
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,8 +58,6 @@ final class ProxyListener {
     // Two Velocity connections may temporarily share a UUID during a reconnect.
     private final Map<Player, Sessions.Session> owners =
             java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
-    /** Premium names already protected since the proxy started. */
-    private final Set<String> protectedThisRun = ConcurrentHashMap.newKeySet();
     /**
      * How long a server that kicked a cracked player is skipped when choosing where to send them next, so two servers
      * that keep kicking them can't pass them back and forth.
@@ -106,14 +105,11 @@ final class ProxyListener {
                 }
                 case JoinGate.Authenticate authenticate -> {
                     event.setResult(PreLoginEvent.PreLoginComponentResult.forceOnlineMode());
-                    if (authenticate.reason().equals("premium name")) {
-                        plugin.logger().info("CrackAuth sent {} to Mojang authentication: a Minecraft account uses "
-                                + "that name, so its cracked account needs a new name to join", username);
-                    }
+                    plugin.logger().debug("CrackAuth sent {} to Mojang authentication ({})", username,
+                            authenticate.reason());
                 }
                 case JoinGate.Offline offline -> {
-                    plugin.sessions().expect(offline.account(), offline.address(), offline.network(),
-                            offline.remembered(), System.currentTimeMillis());
+                    plugin.sessions().expect(offline, System.currentTimeMillis());
                     event.setResult(PreLoginEvent.PreLoginComponentResult.forceOfflineMode());
                     plugin.logger().info("CrackAuth let {} skip Mojang authentication from {}{}", username,
                             offline.network(), offline.remembered()
@@ -146,17 +142,14 @@ final class ProxyListener {
         String name = event.getOriginalProfile().getName();
         if (event.isOnlineMode()) {
             UUID id = event.getOriginalProfile().getId();
-            if (protectedThisRun.add(Usernames.key(name))) {
-                plugin.database().execute(() -> {
-                    try {
-                        plugin.names().premiumJoined(name, id, System.currentTimeMillis());
-                    } catch (StoreException e) {
-                        protectedThisRun.remove(Usernames.key(name));
-                        plugin.logger().warn("CrackAuth couldn't protect the premium name {}: {}", name,
-                                e.getMessage());
-                    }
-                });
-            }
+            // Re-record each premium join. An admin may have released this name since the previous one.
+            plugin.database().execute(() -> {
+                try {
+                    plugin.names().premiumJoined(name, id, System.currentTimeMillis());
+                } catch (StoreException e) {
+                    plugin.logger().warn("Couldn't protect the premium name {}: {}", name, e.getMessage());
+                }
+            });
             Optional<Player> holder = plugin.proxy().getPlayer(name).filter(plugin::cracked);
             if (holder.isPresent()) {
                 plugin.logger().warn("A Minecraft account named {} joined while a cracked player used the name; "
@@ -189,11 +182,10 @@ final class ProxyListener {
             // Not an offline-mode identity, such as a Floodgate Bedrock player: not CrackAuth's to judge.
             return done();
         }
-        boolean authenticated = !plugin.settings().join().requireLogin();
         byte[] address = AddressPrefix.canonical(player.getRemoteAddress().getAddress());
         long now = System.currentTimeMillis();
         Optional<Sessions.Session> session = plugin.sessions().start(player.getUniqueId(), player.getUsername(),
-                address, authenticated, now);
+                address, plugin.settings().join(), now);
         if (session.isEmpty()) {
             // An offline-mode login CrackAuth didn't decide on, or whose player id another plugin changed.
             event.setResult(ResultedEvent.ComponentResult.denied(plugin.messages().render("disconnect.not-authorized")));
@@ -203,11 +195,11 @@ final class ProxyListener {
         owners.put(player, started);
         return EventTask.resumeWhenComplete(CompletableFuture.runAsync(() -> {
             try {
-                if (plugin.store().findById(started.accountId()).filter(started::matches).isEmpty()) {
+                if (!plugin.gate().current(started)) {
                     event.setResult(ResultedEvent.ComponentResult.denied(
                             plugin.messages().render("disconnect.not-authorized")));
                 } else if (started.authenticated()) {
-                    recordLogin(started, address);
+                    plugin.recordLogin(started, started.remembered() ? Audit.Action.GAME_REMEMBERED : Audit.Action.GAME_GRANT);
                 }
             } catch (StoreException | RuntimeException e) {
                 plugin.logger().warn("Couldn't confirm CrackAuth account {}", started.accountId(), e);
@@ -223,13 +215,17 @@ final class ProxyListener {
             return;
         }
         plugin.contextsChanged(player);
-        if (plugin.locked(player)) {
-            var timeout = plugin.settings().join().loginTimeout();
+        Sessions.Session session = owners.get(player);
+        if (session != null && !session.authenticated()) {
+            long remaining = Math.max(0, session.expiresAt() - System.currentTimeMillis());
             plugin.proxy().getScheduler().buildTask(plugin, () -> {
-                if (player.isActive() && plugin.locked(player)) {
+                if (player.isActive() && plugin.sessions().deny(session)) {
                     player.disconnect(plugin.messages().render("disconnect.timeout"));
+                    plugin.database().execute(() -> Audit.record(plugin.store(), session.accountId(), "game",
+                            session.username(), Audit.Action.GAME_TIMEOUT, 408,
+                            AddressPrefix.fromBytes(session.address()).getHostAddress(), System.currentTimeMillis()));
                 }
-            }).delay(timeout).schedule();
+            }).delay(Duration.ofMillis(remaining)).schedule();
         }
     }
 
@@ -456,21 +452,6 @@ final class ProxyListener {
         plugin.sessions().get(player.getUniqueId())
                 .filter(session -> session.prompt(System.currentTimeMillis()))
                 .ifPresent(session -> plugin.promptLogin(player, session));
-    }
-
-    private void recordLogin(Sessions.Session session, byte[] address) {
-        String text = AddressPrefix.fromBytes(address).getHostAddress();
-        plugin.database().execute(() -> {
-            try {
-                plugin.store().recordLogin(session.accountId(), text, System.currentTimeMillis());
-            } catch (StoreException e) {
-                plugin.logger().warn("CrackAuth couldn't record {}'s login: {}", session.username(), e.getMessage());
-            }
-        });
-    }
-
-    void loggedIn(Sessions.Session session, Player player) {
-        recordLogin(session, AddressPrefix.canonical(player.getRemoteAddress().getAddress()));
     }
 
     private static EventTask done() {

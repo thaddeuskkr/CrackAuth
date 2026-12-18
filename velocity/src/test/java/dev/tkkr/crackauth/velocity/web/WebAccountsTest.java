@@ -5,6 +5,7 @@ import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.mojang.NameGuard;
 import dev.tkkr.crackauth.velocity.mojang.PremiumNames;
 import dev.tkkr.crackauth.velocity.security.AddressPrefix;
+import dev.tkkr.crackauth.velocity.security.InviteTokens;
 import dev.tkkr.crackauth.velocity.security.Lockouts;
 import dev.tkkr.crackauth.velocity.security.PasswordHasher;
 import dev.tkkr.crackauth.velocity.storage.Account;
@@ -34,6 +35,19 @@ class WebAccountsTest {
 
     /** Connections waiting in game, as the proxy would report them. */
     private static final class FakeConnections implements Connections {
+        final Map<Long, Game> games = new HashMap<>();
+
+        @Override
+        public Optional<Game> game(java.util.UUID playerId, long accountId) {
+            return Optional.ofNullable(games.get(accountId));
+        }
+
+        @Override
+        public boolean disconnect(java.util.UUID playerId, long accountId, String connectionId) {
+            return game(playerId, accountId).filter(game -> game.id().equals(connectionId))
+                    .map(game -> games.remove(accountId, game)).orElse(false);
+        }
+
         final Map<String, Waiting> waiting = new HashMap<>();
         final List<String> approved = new java.util.ArrayList<>();
         final List<String> denied = new java.util.ArrayList<>();
@@ -96,8 +110,91 @@ class WebAccountsTest {
         }
     }
 
+    @Test
+    void successfulRecoveryClearsOnlyTheRecoveringNetworksLockout() throws Exception {
+        account("Steve");
+        String token = InviteTokens.generate();
+        store.issueReset("steve", InviteTokens.hash(token), Long.MAX_VALUE);
+        long now = System.currentTimeMillis();
+        for (var address : List.of(HOME, ELSEWHERE)) {
+            for (int i = 0; i < 3; i++) {
+                web.signIn("Steve", "wrong", false, address, "test", now);
+            }
+            assertEquals(429, web.signIn("Steve", PASSWORD, false, address, "test", now).status());
+        }
+        String next = "replacement password";
+        assertTrue(web.resetPassword(null, token, next, HOME, now).ok());
+        assertEquals(200, web.signIn("Steve", next, false, HOME, "test", now).status());
+        assertEquals(429, web.signIn("Steve", next, false, ELSEWHERE, "test", now).status());
+    }
+
+    @Test
+    void resetDisconnectsOnlyTheLinkOwnerEvenWithAnotherBrowserSignedIn() throws Exception {
+        long id = account("Steve");
+        long alex = account("Alex");
+        WebSession other = signIn("Alex");
+        String token = InviteTokens.generate();
+        Account target = store.issueReset("steve", InviteTokens.hash(token), Long.MAX_VALUE).orElseThrow();
+        long now = System.currentTimeMillis();
+        var result = web.resetPassword(other, token, "replacement password", HOME, now);
+        assertTrue(result.ok());
+        assertFalse(result.signOut());
+        assertEquals(List.of(target.playerId()), connections.revoked);
+        assertEquals(1, store.countWebSessions(alex, now));
+        assertEquals("password-reset", store.audit(id, 0, Long.MAX_VALUE, 10).getFirst().action());
+        String replacement = InviteTokens.generate();
+        store.issueReset("alex", InviteTokens.hash(replacement), Long.MAX_VALUE);
+        assertTrue(web.resetPassword(other, replacement, "another password", HOME, now).signOut());
+        assertEquals(0, store.countWebSessions(alex, now));
+    }
+
     private void configure(Consumer<Map<String, Object>> change) {
         settings = TestSupport.settings(change);
+    }
+
+    @Test
+    void passkeyChallengesRequireSecureOriginsAndTheOriginalBrowser() throws Exception {
+        long now = System.currentTimeMillis();
+        account("Steve");
+        var browser = signIn("Steve");
+        var keys = web.passkeys;
+        assertEquals("https://example.com", Passkeys.browserOrigin("https://EXAMPLE.com:443"));
+        assertEquals("http://localhost:3456", Passkeys.browserOrigin("http://localhost:3456"));
+        assertFalse(keys.begin("http://example.com", now).ok());
+        assertFalse(keys.begin("https://example.com/page", now).ok());
+        assertFalse(keys.begin("https://127.0.0.1", now).ok());
+        String origin = "https://example.com";
+        var start = keys.enroll(browser, "Laptop", origin, now);
+        assertTrue(start.ok(), start.message());
+        String id = (String) start.data().get("request");
+        assertEquals(409, keys.register(signIn("Steve"), id, "{}", origin, now).status());
+        assertEquals(409, keys.register(browser, id, "{}", origin, now).status());
+        id = (String) keys.enroll(browser, "Phone", origin, now).data().get("request");
+        assertEquals(409, keys.register(browser, id, "{}", origin, now + 120_000).status());
+        id = (String) keys.enroll(browser, "Phone", origin, now).data().get("request");
+        assertEquals(409, keys.register(browser, id, "{}", "https://other.example.com", now).status());
+        id = (String) keys.enroll(browser, "Phone", origin, now).data().get("request");
+        assertEquals(400, keys.register(browser, id, "{}", origin, now).status());
+        assertEquals(409, keys.register(browser, id, "{}", origin, now).status());
+        assertTrue(store.credentials().keys(browser.account().id()).isEmpty());
+    }
+
+    @Test
+    void credentialChangesRequireTheCurrentPasswordAndAnActiveSession() throws Exception {
+        long now = System.currentTimeMillis();
+        long id = account("Steve");
+        var browser = signIn("Steve");
+        var generate = WebAccounts.Edit.GENERATE;
+        assertEquals(401, web.edit(null, generate, PASSWORD, null, HOME, now).status());
+        assertFalse(web.edit(browser, generate, "incorrect", null, HOME, now).ok());
+        assertEquals(0, store.credentials().remaining(id));
+        assertTrue(web.edit(browser, generate, PASSWORD, null, HOME, now).ok());
+        assertEquals(10, store.credentials().remaining(id));
+        assertTrue(web.edit(browser, WebAccounts.Edit.DISABLE, PASSWORD, null, HOME, now).ok());
+        assertEquals(0, store.credentials().remaining(id));
+        store.endWebSession(browser.id());
+        assertFalse(web.edit(browser, generate, PASSWORD, null, HOME, now).ok());
+        assertEquals(0, store.credentials().remaining(id));
     }
 
     private String invite(Integer uses) {
@@ -117,6 +214,23 @@ class WebAccountsTest {
         WebAccounts.Outcome outcome = web.signIn(name, PASSWORD, false, HOME, "test", System.currentTimeMillis());
         assertTrue(outcome.ok(), outcome.message());
         return web.resolve(outcome.session().token(), System.currentTimeMillis()).orElseThrow();
+    }
+
+    @Test
+    void passwordLimitsCountUnicodeCodePointsForSignupAndSignIn() throws Exception {
+        settings = TestSupport.settings(config -> section(config, "password-policy").put("max-length", 200));
+        String password = "𝄞".repeat(200);
+        assertTrue(web.signup(invite(1), "Steve", password, false, HOME, "test", 0).ok());
+        assertTrue(web.signIn("Steve", password, false, HOME, "test", 1).ok());
+        assertFalse(web.signup(invite(1), "Alex", password + "x", false, HOME, "test", 2).ok());
+    }
+
+    @Test
+    void signInPreservesStrongerImportedHashes() throws Exception {
+        String hash = new PasswordHasher(16384, 2, 1).hash(PASSWORD);
+        long id = TestSupport.account(store, "Steve", hash, Account.Status.ACTIVE);
+        signIn("Steve");
+        assertEquals(hash, store.findById(id).orElseThrow().passwordHash());
     }
 
     @Test
@@ -257,12 +371,27 @@ class WebAccountsTest {
     void disablingAnAccountEndsItsSessions() throws Exception {
         account("Steve");
         WebAccounts.Outcome signedIn = web.signIn("Steve", PASSWORD, true, HOME, null, System.currentTimeMillis());
-        store.setStatus("steve", Account.Status.DISABLED);
+        store.changeStatus("steve", Account.Status.DISABLED);
 
         assertTrue(web.resolve(signedIn.session().token(), System.currentTimeMillis()).isEmpty());
         assertEquals(403, web.signIn("Steve", PASSWORD, true, HOME, null, 0).status());
-        store.setStatus("steve", Account.Status.ACTIVE);
+        store.changeStatus("steve", Account.Status.ACTIVE);
         assertTrue(web.resolve(signedIn.session().token(), System.currentTimeMillis()).isEmpty());
+    }
+
+    @Test
+    void gameDisconnectTargetsTheListedConnectionOnly() throws Exception {
+        long id = account("Steve");
+        account("Alex");
+        WebSession steve = signIn("Steve");
+        WebSession alex = signIn("Alex");
+        var current = new Connections.Game("current", "203.0.113.7", 0, true);
+        connections.games.put(id, current);
+        assertEquals(current, web.sessions(steve, 1).data().get("game"));
+        assertEquals(404, web.revoke(alex, "game", "current", 1).status());
+        assertEquals(404, web.revoke(steve, "game", "stale", 1).status());
+        assertTrue(web.revoke(steve, "game", "current", 1).ok());
+        assertTrue(connections.games.isEmpty());
     }
 
     @Test
@@ -282,7 +411,7 @@ class WebAccountsTest {
 
         // Signing out everywhere also makes the next join ask for approval again.
         long id = second.account().id();
-        store.rememberLogin(id, store.findById(id).orElseThrow().authVersion(), new byte[] {(byte) 203, 0, 113, 7}, System.currentTimeMillis() + 60_000, 0);
+        store.rememberLogin(id, store.findById(id).orElseThrow().authVersion(), new byte[] {(byte) 203, 0, 113, 7}, new AddressPrefix(32, 64), System.currentTimeMillis() + 60_000, 0);
         assertEquals("Signed out of 1 browser. Your next join will need approval again.",
                 web.signOutEverywhere(signIn("Steve")).message());
         assertFalse(store.loginRemembered(id, new byte[] {(byte) 203, 0, 113, 7}, java.util.Arrays::equals,

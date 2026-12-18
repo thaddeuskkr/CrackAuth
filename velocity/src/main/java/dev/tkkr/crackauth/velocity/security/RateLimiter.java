@@ -1,16 +1,15 @@
 package dev.tkkr.crackauth.velocity.security;
 
-import java.util.Iterator;
+import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Allows at most a number of events per key in a sliding one-minute window. */
 public final class RateLimiter {
     private static final long WINDOW_MILLIS = 60_000;
-    /** Marks a slot with no event in it. */
-    private static final long EMPTY = Long.MIN_VALUE;
-
-    private final Map<String, long[]> windows = new ConcurrentHashMap<>();
+    private final Map<String, ArrayDeque<Long>> windows = new ConcurrentHashMap<>();
+    private final AtomicLong nextCleanup = new AtomicLong();
     private volatile int perMinute;
 
     public RateLimiter(int perMinute) {
@@ -23,42 +22,25 @@ public final class RateLimiter {
 
     /** Records an event for {@code key} at {@code now} and returns whether it is within the limit. */
     public boolean tryAcquire(String key, long now) {
-        int limit = perMinute;
         boolean[] allowed = new boolean[1];
         windows.compute(key, (ignored, times) -> {
-            long[] current = times == null || times.length != limit ? resize(times, limit) : times;
-            // current holds the last `limit` event times, oldest first.
-            if (current[0] != EMPTY && now - current[0] < WINDOW_MILLIS) {
-                return current;
+            if (times == null) times = new ArrayDeque<>();
+            while (!times.isEmpty() && now - times.getFirst() >= WINDOW_MILLIS) {
+                times.removeFirst();
             }
-            System.arraycopy(current, 1, current, 0, current.length - 1);
-            current[current.length - 1] = now;
-            allowed[0] = true;
-            return current;
+            // A temporary lower limit must not discard attempts still inside this window.
+            if (times.size() < perMinute) {
+                times.addLast(now);
+                allowed[0] = true;
+            }
+            return times;
         });
-        if (windows.size() > 50_000) {
-            prune(now);
+        long next = nextCleanup.get();
+        if (now >= next && nextCleanup.compareAndSet(next, now + WINDOW_MILLIS)) {
+            // Check and remove with the same per-key lock used to record attempts.
+            windows.keySet().forEach(k -> windows.computeIfPresent(k, (ignored, times) ->
+                    now - times.getLast() >= WINDOW_MILLIS ? null : times));
         }
         return allowed[0];
-    }
-
-    private static long[] resize(long[] times, int limit) {
-        long[] resized = new long[limit];
-        java.util.Arrays.fill(resized, EMPTY);
-        if (times != null) {
-            int copy = Math.min(times.length, limit);
-            System.arraycopy(times, times.length - copy, resized, limit - copy, copy);
-        }
-        return resized;
-    }
-
-    private void prune(long now) {
-        Iterator<long[]> values = windows.values().iterator();
-        while (values.hasNext()) {
-            long[] times = values.next();
-            if (now - times[times.length - 1] >= WINDOW_MILLIS) {
-                values.remove();
-            }
-        }
     }
 }

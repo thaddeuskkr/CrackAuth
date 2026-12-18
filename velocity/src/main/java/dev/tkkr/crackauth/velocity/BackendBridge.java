@@ -24,6 +24,13 @@ final class BackendBridge {
     // A failed switch may never fire PostConnect. Don't retain abandoned connections.
     private final Map<ServerConnection, BackendLink> links = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<String, Observation> observations = new ConcurrentHashMap<>();
+    record Totals(long confirmed, long failed) {}
+    private final Map<String, Totals> totals = new ConcurrentHashMap<>();
+
+    Totals totals(String server) {
+        return totals.getOrDefault(server.toLowerCase(Locale.ROOT), new Totals(0, 0));
+    }
+
     private final AuthFrame frames;
     private final CrackAuthPlugin plugin;
     private final FrameDelivery<ServerConnection> delivery;
@@ -47,8 +54,14 @@ final class BackendBridge {
     }
 
     private void observe(ServerConnection connection, BackendLink link) {
-        observations.put(connection.getServerInfo().getName().toLowerCase(Locale.ROOT),
-                new Observation(link.state(), link.hello(), System.currentTimeMillis()));
+        String name = connection.getServerInfo().getName().toLowerCase(Locale.ROOT);
+        observations.put(name, new Observation(link.state(), link.hello(), System.currentTimeMillis()));
+    }
+
+    private void count(ServerConnection connection, boolean success) {
+        String name = connection.getServerInfo().getName().toLowerCase(Locale.ROOT);
+        totals.merge(name, new Totals(success ? 1 : 0, success ? 0 : 1),
+                (a, b) -> new Totals(a.confirmed + b.confirmed, a.failed + b.failed));
     }
 
     void connected(ServerConnection connection) {
@@ -68,12 +81,14 @@ final class BackendBridge {
         }
         BackendLink link = link(connection);
         if (link.acknowledge(data)) {
+            count(connection, true);
             delivery.acknowledge(connection);
             observe(connection, link);
             return;
         }
         BackendProtocol.Hello hello = BackendProtocol.parse(data);
         if (hello != null && link.hello(hello)) {
+            if (!hello.compatible() || !hello.configured()) count(connection, false);
             observe(connection, link);
             sendAuthenticated(connection);
         }
@@ -105,6 +120,7 @@ final class BackendBridge {
         }
         BackendLink link = link(connection);
         if (link.timeout(expected)) {
+            count(connection, false);
             observe(connection, link);
             disconnect(connection, link);
         }

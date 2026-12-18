@@ -86,7 +86,7 @@ public final class TestSupport {
                 throw new IllegalStateException("Couldn't create " + name + ": " + result);
             }
             if (status != Account.Status.ACTIVE) {
-                store.setStatus(name.toLowerCase(java.util.Locale.ROOT), status);
+                store.changeStatus(name.toLowerCase(java.util.Locale.ROOT), status);
             }
             return store.find(name.toLowerCase(java.util.Locale.ROOT)).orElseThrow().id();
         } catch (Exception e) {

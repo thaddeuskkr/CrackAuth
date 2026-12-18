@@ -15,6 +15,19 @@ class InviteLimitsTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Singapore");
     private static final Instant NOW = LocalDateTime.of(2026, 12, 14, 12, 0).atZone(ZONE).toInstant();
 
+    @Test
+    void optionsPreserveDateAndTimeAndRejectAmbiguousRestrictions() {
+        var spec = InviteLimits.parse("2027-01-01 19:00 --name Steve --network 2 --description Staff meeting");
+        assertEquals("2027-01-01 19:00", spec.expiry());
+        assertEquals("Steve", spec.options().username());
+        assertEquals(2, spec.options().networkLimit());
+        assertEquals("Staff meeting", spec.options().description());
+        for (String invalid : java.util.List.of("--name Steve --name Alex", "--network unlimited", "--network 0",
+                "--description", "--unknown foo", "--name too short")) {
+            assertThrows(IllegalArgumentException.class, () -> InviteLimits.parse("7d " + invalid));
+        }
+    }
+
     private static Long expiry(String text) {
         return InviteLimits.expiry(text, NOW, ZONE);
     }
@@ -53,6 +66,8 @@ class InviteLimitsTest {
         assertThrows(IllegalArgumentException.class, () -> expiry("2026-12-13"));
         assertThrows(IllegalArgumentException.class, () -> expiry("0d"));
         assertThrows(IllegalArgumentException.class, () -> expiry("tomorrow"));
+        assertThrows(IllegalArgumentException.class, () -> expiry("2027-02-29 13:00"));
+        assertThrows(IllegalArgumentException.class, () -> expiry("2027-01-02 24:00"));
         assertThrows(IllegalArgumentException.class, () -> expiry("2040-01-01"));
         assertThrows(IllegalArgumentException.class, () -> expiry("99999999999d"));
     }

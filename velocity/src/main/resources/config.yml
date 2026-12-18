@@ -43,6 +43,10 @@ unregistered-names: deny
 #   never: only administrators rename accounts.
 renames: when-taken
 
+# Days to keep login history and audit events, including IP addresses, in the database (1–3650).
+# Reducing this deletes older entries at the next cleanup. Proxy log retention is managed separately.
+audit-retention-days: 30
+
 database:
   # MariaDB or MySQL. The sign-up website, if you write your own, uses the same tables; see the README.
   url: "jdbc:mariadb://127.0.0.1:3306/crackauth"
@@ -126,7 +130,7 @@ web:
     remember-days: 30
     hours: 12
 
-# What new passwords must look like, on the website and for /crackauth resetpassword. Change it, then run
+# What new passwords must look like, including those chosen through a reset link. Change it, then run
 # /crackauth reload; it applies to new passwords only. The website shows these rules as a checklist.
 password-policy:
   min-length: 10

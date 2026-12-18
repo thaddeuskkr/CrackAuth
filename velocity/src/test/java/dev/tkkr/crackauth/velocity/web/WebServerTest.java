@@ -4,6 +4,7 @@ import dev.tkkr.crackauth.velocity.TestSupport;
 import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.mojang.NameGuard;
 import dev.tkkr.crackauth.velocity.security.AddressRange;
+import dev.tkkr.crackauth.velocity.security.InviteTokens;
 import dev.tkkr.crackauth.velocity.security.Lockouts;
 import dev.tkkr.crackauth.velocity.security.PasswordHasher;
 import dev.tkkr.crackauth.velocity.storage.SqlAccountStore;
@@ -15,7 +16,7 @@ import com.google.gson.JsonParser;
 import org.slf4j.helpers.NOPLogger;
 
 import java.net.InetAddress;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -41,20 +42,53 @@ class WebServerTest {
 
     @BeforeEach
     void start() throws Exception {
-        int port;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            port = socket.getLocalPort();
-        }
-        int chosen = port;
-        settings = TestSupport.settings(config -> {
-            section(config, "web").put("port", chosen);
-            section(config, "web").put("requests-per-minute", 50);
-        });
-        server = new WebServer(() -> settings, new WebAccounts(() -> settings, store, hasher,
-                new NameGuard(store, new TestSupport.FakePremium()), new Lockouts(5, Duration.ofMinutes(15)),
+        startServer(store);
+    }
+
+    private void startServer(SqlAccountStore database) throws Exception {
+        settings = TestSupport.settings(config -> section(config, "web").put("requests-per-minute", 50));
+        server = new WebServer(() -> settings, new WebAccounts(() -> settings, database, hasher,
+                new NameGuard(database, new TestSupport.FakePremium()), new Lockouts(5, Duration.ofMinutes(15)),
                 Connections.NONE), NOPLogger.NOP_LOGGER);
-        server.start();
+        int port = server.start(new InetSocketAddress("127.0.0.1", 0));
         base = "http://127.0.0.1:" + port;
+    }
+
+    @Test
+    void doctorVerifiesThisListenerAndRejectsWrongRoutes() throws Exception {
+        settings = TestSupport.settings(config -> section(config, "web").put("public-url", base));
+        assertEquals(WebServer.Probe.DIRECT, server.probe().get());
+        settings = TestSupport.settings(config -> section(config, "web").put("public-url", base + "/wrong"));
+        assertEquals(WebServer.Probe.FAILED, server.probe().get());
+        assertEquals(401, get("/api/pending").statusCode());
+        assertEquals(401, get("/api/credentials").statusCode());
+    }
+
+    @Test
+    void accountApiWaitsForMigrationAndRecoversWithoutRestart() throws Exception {
+        server.stop();
+        var source = new org.h2.jdbcx.JdbcDataSource();
+        source.setURL("jdbc:h2:mem:waiting;MODE=MariaDB;DATABASE_TO_LOWER=TRUE");
+        try (var waiting = new SqlAccountStore(source, source.getConnection(), "ca_")) {
+            startServer(waiting);
+            assertEquals(200, get("/api/config").statusCode());
+            assertEquals(503, get("/api/session").statusCode());
+            assertEquals(503, post("signup", Map.of()).statusCode());
+            waiting.migrate();
+            assertEquals(401, get("/api/session").statusCode());
+        }
+    }
+
+    @Test
+    void missingAssetNamesAreNotRetained() throws Exception {
+        var field = WebServer.class.getDeclaredField("files");
+        field.setAccessible(true);
+        var files = (Map<?, ?>) field.get(server);
+        int cached = files.size();
+        for (int i = 0; i < 10; i++) {
+            assertEquals(404, get("/assets/missing-" + i + ".js").statusCode());
+        }
+        assertEquals(cached, files.size());
     }
 
     @AfterEach
@@ -106,7 +140,7 @@ class WebServerTest {
 
     @Test
     void servesThePageWithStrictHeaders() throws Exception {
-        for (String path : List.of("/", "/play", "/invite", "/password", "/approve")) {
+        for (String path : List.of("/", "/play", "/invite", "/reset", "/password", "/approve")) {
             HttpResponse<String> response = get(path);
             assertEquals(200, response.statusCode(), path);
             assertTrue(response.body().contains("<div id=\"root\">"), path);
@@ -181,6 +215,90 @@ class WebServerTest {
     }
 
     @Test
+    void resetLinksArePrivateSingleUseAndDoNotStartASession() throws Exception {
+        String old = "correct horse battery";
+        String next = "new password for testing";
+        long id = TestSupport.account(store, "Steve", hasher.hash(old),
+                dev.tkkr.crackauth.velocity.storage.Account.Status.ACTIVE);
+        var login = Map.of("username", "Steve", "password", old);
+        String cookie = sessionCookie(post("signin", login));
+        String token = InviteTokens.generate();
+        store.issueReset("steve", InviteTokens.hash(token), Long.MAX_VALUE);
+        assertEquals(405, get("/api/reset-password").statusCode());
+        assertEquals(410, post("reset-link", Map.of("token", "invalid")).statusCode());
+        assertEquals(410, post("reset-link", Map.of("token", TestSupport.invite(store, 1, null))).statusCode());
+        var preview = post("reset-link", Map.of("token", token));
+        assertEquals("Steve", json(preview).getAsJsonObject("data").get("username").getAsString());
+        assertFalse(preview.body().contains(token));
+        assertEquals(400, post("reset-password", Map.of("token", token, "password", "short")).statusCode());
+        assertEquals(200, getWithCookie("/api/session", cookie).statusCode());
+        var request = Map.of("token", token, "password", next);
+        var done = post("reset-password", request);
+        assertEquals(200, done.statusCode());
+        assertTrue(done.headers().firstValue("Set-Cookie").isEmpty());
+        assertEquals(401, getWithCookie("/api/session", cookie).statusCode());
+        assertEquals(410, post("reset-password", request).statusCode());
+        assertEquals(410, post("reset-link", Map.of("token", token)).statusCode());
+        assertEquals(401, post("signin", login).statusCode());
+        assertEquals(200, post("signin", Map.of("username", "Steve", "password", next)).statusCode());
+        var events = store.audit(id, 0, Long.MAX_VALUE, 20);
+        assertEquals(1, events.stream().filter(e -> e.action().equals("password-reset")).count());
+        assertFalse(events.toString().contains(token));
+        assertFalse(events.toString().contains(next));
+    }
+
+    @Test
+    void sessionsAndHistoryOnlyBelongToTheSignedInAccount() throws Exception {
+        assertEquals(401, get("/api/sessions").statusCode());
+        assertEquals(401, get("/api/history").statusCode());
+        assertEquals(401, post("revoke", Map.of("kind", "browser", "id", "1")).statusCode());
+        String password = "correct horse battery";
+        String hash = hasher.hash(password);
+        var active = dev.tkkr.crackauth.velocity.storage.Account.Status.ACTIVE;
+        long id = TestSupport.account(store, "Steve", hash, active);
+        TestSupport.account(store, "Alex", hash, active);
+        Map<String, String> login = Map.of("username", "Steve", "password", password);
+        String first = sessionCookie(post("signin", login));
+        String other = sessionCookie(post("signin", login));
+        String alex = sessionCookie(post("signin", Map.of("username", "Alex", "password", password)));
+        assertEquals(401, post("signin", Map.of("username", "Steve", "password", "mistyped")).statusCode());
+
+        var listing = getWithCookie("/api/sessions", first);
+        assertEquals(200, listing.statusCode());
+        assertFalse(listing.body().contains("token"));
+        assertFalse(listing.body().contains("userAgent"));
+        var entries = json(listing).getAsJsonObject("data").getAsJsonArray("entries");
+        assertEquals(2, entries.size());
+        assertTrue(entries.get(1).getAsJsonObject().get("current").getAsBoolean());
+        String target = entries.get(0).getAsJsonObject().get("id").getAsString();
+        var revoke = Map.of("kind", "browser", "id", target);
+        assertEquals(404, post("revoke", revoke, alex).statusCode());
+        assertEquals(200, getWithCookie("/api/session", other).statusCode());
+        assertEquals(200, post("revoke", revoke, first).statusCode());
+        assertEquals(401, getWithCookie("/api/session", other).statusCode());
+        assertEquals(404, post("revoke", revoke, first).statusCode());
+        assertEquals(400, post("revoke", Map.of("kind", "browser", "id", "-1"), first).statusCode());
+        assertEquals(400, getWithCookie("/api/history?before=0", first).statusCode());
+
+        var events = store.audit(id, 0, Long.MAX_VALUE, 50);
+        assertTrue(events.stream().anyMatch(event -> event.action().equals("signin") && event.status() == 401));
+        assertTrue(events.stream().anyMatch(event -> event.action().equals("revoke-browser") && event.status() == 200));
+        assertFalse(events.toString().contains("mistyped"));
+        assertFalse(events.toString().contains(password));
+        assertFalse(events.toString().contains(first.split("=")[1]));
+        assertTrue(events.stream().noneMatch(event -> event.subject().equals("Alex")));
+        String history = getWithCookie("/api/history", first).body();
+        assertFalse(history.contains("actor"));
+        assertFalse(history.contains("subject"));
+        assertTrue(history.contains("revoke-browser"));
+        var self = post("revoke", Map.of("kind", "browser", "id",
+                entries.get(1).getAsJsonObject().get("id").getAsString()), first);
+        assertTrue(self.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=0"));
+        assertEquals(401, getWithCookie("/api/history", first).statusCode());
+        assertEquals(200, getWithCookie("/api/sessions", alex).statusCode());
+    }
+
+    @Test
     void signsInWithoutRememberingTheBrowser() throws Exception {
         TestSupport.account(store, "Steve", hasher.hash("correct horse battery"),
                 dev.tkkr.crackauth.velocity.storage.Account.Status.ACTIVE);
@@ -220,6 +338,11 @@ class WebServerTest {
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(403, form.statusCode());
 
+        HttpResponse<String> lookalike = client.send(HttpRequest.newBuilder(URI.create(base + "/api/signin"))
+                .header("Content-Type", "application/jsonp")
+                .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, lookalike.statusCode());
+
         HttpResponse<String> foreign = client.send(HttpRequest.newBuilder(URI.create(base + "/api/signin"))
                 .header("Content-Type", "application/json")
                 .header("Origin", "https://evil.example.com")
@@ -227,7 +350,7 @@ class WebServerTest {
         assertEquals(403, foreign.statusCode());
 
         HttpResponse<String> notObject = client.send(HttpRequest.newBuilder(URI.create(base + "/api/signin"))
-                .header("Content-Type", "application/json")
+                .header("Content-Type", "application/json; charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString("[1]")).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(400, notObject.statusCode());
 

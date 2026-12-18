@@ -14,6 +14,7 @@ import dev.tkkr.crackauth.velocity.config.Settings;
 import dev.tkkr.crackauth.velocity.security.AddressPrefix;
 import dev.tkkr.crackauth.velocity.security.AddressRange;
 import dev.tkkr.crackauth.velocity.security.RateLimiter;
+import dev.tkkr.crackauth.velocity.storage.Audit.Action;
 import dev.tkkr.crackauth.velocity.storage.StoreException;
 import dev.tkkr.crackauth.velocity.storage.WebSession;
 import org.slf4j.Logger;
@@ -22,6 +23,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -56,9 +62,42 @@ public final class WebServer {
     private static final Pattern ASSET = Pattern.compile("/assets/[A-Za-z0-9_.-]{1,128}");
     private static final Set<String> FILES = Set.of("/favicon.svg");
     /** Paths the page itself shows; anything else gets the page with a 404 status, which shows "no page here". */
-    private static final Set<String> PAGES = Set.of("/", "/play", "/invite", "/password", "/approve", "/rename");
-    private static final Set<String> POSTS = Set.of("invite", "signup", "signin", "signout", "signout-all", "play",
-            "password", "approval", "approve", "rename");
+    private static final Set<String> PAGES = Set.of("/", "/play", "/reset", "/invite", "/password", "/approve", "/rename", "/sessions", "/history", "/security", "/recover");
+    /** Preview requests have no audit event. Password recovery logs the link owner in WebAccounts. */
+    private enum Post {
+        PASSKEY_ENROLL(null), PASSKEY_ADD(Action.PASSKEY_ADD), PASSKEY_REMOVE(Action.PASSKEY_REMOVE),
+        PASSKEY_BEGIN(null), PASSKEY_SIGNIN(Action.PASSKEY_SIGNIN),
+        RECOVERY_GENERATE(Action.RECOVERY_GENERATE), RECOVERY_DISABLE(Action.RECOVERY_DISABLE), RECOVER(null),
+        INVITE(null), SIGNUP(Action.SIGNUP), SIGNIN(Action.SIGNIN), SIGNOUT(Action.SIGNOUT),
+        SIGNOUT_ALL(Action.SIGNOUT_ALL), PLAY(Action.PLAY), PASSWORD(Action.PASSWORD), RENAME(Action.RENAME),
+        RESET_LINK(null), RESET_PASSWORD(null), APPROVAL(null), APPROVE(Action.APPROVE), REVOKE(Action.REVOKE);
+
+        private final Action action;
+        private final String path = name().toLowerCase(Locale.ROOT).replace('_', '-');
+
+        Post(Action action) {
+            this.action = action;
+        }
+
+        Action auditAction(JsonObject body, boolean ok) {
+            if (this == APPROVE && !bool(body, "approve")) {
+                return Action.DENY;
+            }
+            if (this == REVOKE && ok) {
+                return switch (string(body, "kind")) {
+                    case "game" -> Action.REVOKE_GAME;
+                    case "browser" -> Action.REVOKE_BROWSER;
+                    case "grant" -> Action.REVOKE_GRANT;
+                    case "network" -> Action.REVOKE_NETWORK;
+                    case null, default -> Action.REVOKE;
+                };
+            }
+            return action;
+        }
+    }
+
+    private static final Map<String, Post> POSTS = Arrays.stream(Post.values())
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(post -> post.path, post -> post));
     private static final Map<String, String> TYPES = Map.of(
             "js", "text/javascript; charset=utf-8",
             "css", "text/css; charset=utf-8",
@@ -75,7 +114,7 @@ public final class WebServer {
     private final WebAccounts accounts;
     private final RateLimiter limiter;
     private final Logger logger;
-    private final Map<String, Optional<byte[]>> files = new ConcurrentHashMap<>();
+    private final Map<String, byte[]> files = new ConcurrentHashMap<>();
     private HttpServer server;
     private ExecutorService executor;
 
@@ -86,12 +125,47 @@ public final class WebServer {
         this.logger = logger;
     }
 
+    public enum Probe { FORWARDED, DIRECT, FAILED }
+    private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    private final Map<String, String> probes = new ConcurrentHashMap<>();
+
+    /** A one-use marker proves the configured URL reached this instance, even behind a caching proxy. */
+    public CompletableFuture<Probe> probe() {
+        String query = "doctor=" + java.util.UUID.randomUUID();
+        String proof = java.util.UUID.randomUUID().toString();
+        try {
+            URI url = URI.create(settings.get().web().publicUrl() + "/api/config?" + query);
+            if (url.getUserInfo() != null || !query.equals(url.getRawQuery())) {
+                return CompletableFuture.completedFuture(Probe.FAILED);
+            }
+            var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3))
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody()).build();
+            probes.put(query, proof);
+            return CLIENT.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                    .orTimeout(3, TimeUnit.SECONDS).handle((response, failure) -> {
+                        probes.remove(query);
+                        if (failure != null || response.statusCode() != 200) return Probe.FAILED;
+                        String value = response.headers().firstValue("X-CrackAuth-Probe").orElse("");
+                        if (value.equals(proof + "-forwarded")) return Probe.FORWARDED;
+                        return value.equals(proof) ? Probe.DIRECT : Probe.FAILED;
+                    });
+        } catch (RuntimeException e) {
+            probes.remove(query);
+            return CompletableFuture.completedFuture(Probe.FAILED);
+        }
+    }
+
     public void start() throws IOException {
         Settings.Web web = settings.get().web();
+        start(new InetSocketAddress(web.bind(), web.port()));
+    }
+
+    /** Bind directly, including when tests ask the OS to assign an available loopback port. */
+    int start(InetSocketAddress address) throws IOException {
         if (resource("/index.html").isEmpty()) {
             logger.warn("This CrackAuth jar was built without its website; only the API will answer");
         }
-        server = HttpServer.create(new InetSocketAddress(web.bind(), web.port()), 32);
+        server = HttpServer.create(address, 32);
         AtomicInteger threads = new AtomicInteger();
         executor = Executors.newFixedThreadPool(THREADS, runnable -> {
             Thread thread = new Thread(runnable, "CrackAuth web " + threads.incrementAndGet());
@@ -101,7 +175,9 @@ public final class WebServer {
         server.setExecutor(executor);
         server.createContext("/", this::handle);
         server.start();
-        logger.info("CrackAuth website listening on {}:{}", web.bind(), web.port());
+        int boundPort = server.getAddress().getPort();
+        logger.info("CrackAuth website listening on {}:{}", address.getHostString(), boundPort);
+        return boundPort;
     }
 
     public void stop() {
@@ -172,7 +248,22 @@ public final class WebServer {
         long now = System.currentTimeMillis();
         boolean read = method.equals("GET") || method.equals("HEAD");
         if (endpoint.equals("config") && read) {
+            String query = exchange.getRequestURI().getRawQuery();
+            String proof = query == null ? null : probes.remove(query);
+            if (proof != null) {
+                boolean forwarded = !client.equals(exchange.getRemoteAddress().getAddress());
+                exchange.getResponseHeaders().set("X-CrackAuth-Probe", proof + (forwarded ? "-forwarded" : ""));
+            }
             json(exchange, 200, "OK", config(client));
+            return;
+        }
+        if (!accounts.ready()) {
+            json(exchange, 503, "The account database isn't ready. Try again shortly.", Map.of());
+            return;
+        }
+        if (read && (endpoint.equals("pending") || endpoint.equals("credentials"))) {
+            WebSession session = session(exchange, now);
+            reply(exchange, endpoint.equals("pending") ? accounts.pending(session, client) : accounts.credentials(session), false);
             return;
         }
         if (endpoint.equals("session") && read) {
@@ -180,7 +271,16 @@ public final class WebServer {
             reply(exchange, accounts.current(session, now), session == null && cookie(exchange) != null);
             return;
         }
-        if (!POSTS.contains(endpoint)) {
+        if (read && (endpoint.equals("sessions") || endpoint.equals("history"))) {
+            WebSession session = session(exchange, now);
+            String query = exchange.getRequestURI().getRawQuery();
+            String before = query != null && query.startsWith("before=") ? query.substring(7) : null;
+            reply(exchange, endpoint.equals("sessions") ? accounts.sessions(session, now)
+                    : accounts.history(session, before, now), false);
+            return;
+        }
+        Post post = POSTS.get(endpoint);
+        if (post == null) {
             json(exchange, 404, "There's no such API endpoint.", Map.of());
             return;
         }
@@ -194,40 +294,58 @@ public final class WebServer {
             return;
         }
         Settings.Join join = settings.get().join();
-        String network = new AddressPrefix(join.ipv4Prefix(), join.ipv6Prefix()).key(AddressPrefix.canonical(client));
+        String network = join.prefix().key(AddressPrefix.canonical(client));
         if (!limiter.tryAcquire(network, now)) {
             json(exchange, 429, "Too many attempts. Wait a minute and try again.", Map.of());
             return;
         }
-        JsonObject body = readJson(exchange);
+        boolean credential = post == Post.PASSKEY_ADD || post == Post.PASSKEY_SIGNIN;
+        JsonObject body = readJson(exchange, credential ? 64 * 1024 : MAX_BODY_BYTES);
         if (body == null) {
             json(exchange, 400, "That request wasn't understood.", Map.of());
             return;
         }
         String agent = exchange.getRequestHeaders().getFirst("User-Agent");
         WebSession session = session(exchange, now);
-        WebAccounts.Outcome outcome = switch (endpoint) {
-            case "invite" -> accounts.invite(string(body, "token"), now);
-            case "signup" -> accounts.signup(string(body, "token"), string(body, "username"),
-                    string(body, "password"), bool(body, "remember"), client, agent, now);
-            case "signin" -> accounts.signIn(string(body, "username"), string(body, "password"),
+        WebAccounts.Outcome outcome = switch (post) {
+            case PASSKEY_BEGIN -> accounts.passkeys.begin(settings.get().web().publicUrl(), now);
+            case PASSKEY_ENROLL -> accounts.edit(session, WebAccounts.Edit.ENROLL, string(body, "password"),
+                    string(body, "label"), client, now);
+            case PASSKEY_ADD -> accounts.passkeys.register(session, string(body, "request"), string(body, "credential"),
+                    settings.get().web().publicUrl(), now);
+            case PASSKEY_SIGNIN -> accounts.passkeyLogin(string(body, "request"), string(body, "credential"),
                     bool(body, "remember"), client, agent, now);
-            case "signout" -> accounts.signOut(session);
-            case "signout-all" -> accounts.signOutEverywhere(session);
-            case "play" -> accounts.authorize(session, client, now);
-            case "approval" -> accounts.approval(session, string(body, "code"), client);
-            case "approve" -> accounts.decide(session, string(body, "code"), bool(body, "approve"), client);
-            case "rename" -> accounts.rename(session, string(body, "username"), string(body, "password"), client,
+            case PASSKEY_REMOVE -> accounts.edit(session, WebAccounts.Edit.REMOVE, string(body, "password"),
+                    string(body, "id"), client, now);
+            case RECOVERY_GENERATE, RECOVERY_DISABLE -> accounts.edit(session,
+                    post == Post.RECOVERY_GENERATE ? WebAccounts.Edit.GENERATE : WebAccounts.Edit.DISABLE,
+                    string(body, "password"), null, client, now);
+            case RECOVER -> accounts.reset(session, string(body, "code"), string(body, "password"), client, now, true);
+            case RESET_LINK -> accounts.resetLink(string(body, "token"), now);
+            case RESET_PASSWORD -> accounts.resetPassword(session, string(body, "token"),
+                    string(body, "password"), client, now);
+            case INVITE -> accounts.invite(string(body, "token"), now);
+            case SIGNUP -> accounts.signup(string(body, "token"), string(body, "username"),
+                    string(body, "password"), bool(body, "remember"), client, agent, now);
+            case SIGNIN -> accounts.signIn(string(body, "username"), string(body, "password"),
+                    bool(body, "remember"), client, agent, now);
+            case REVOKE -> accounts.revoke(session, string(body, "kind"), string(body, "id"), now);
+            case SIGNOUT -> accounts.signOut(session);
+            case SIGNOUT_ALL -> accounts.signOutEverywhere(session);
+            case PLAY -> accounts.authorize(session, client, now);
+            case APPROVAL -> accounts.approval(session, string(body, "code"), client);
+            case APPROVE -> accounts.decide(session, string(body, "code"), bool(body, "approve"), client);
+            case RENAME -> accounts.rename(session, string(body, "username"), string(body, "password"), client,
                     now);
-            default -> accounts.changePassword(session, string(body, "current"), string(body, "password"), client,
+            case PASSWORD -> accounts.changePassword(session, string(body, "current"), string(body, "password"), client,
                     now);
         };
-        // Log only server-selected operations, validated account identities and results. Never log request bodies.
-        if (!endpoint.equals("invite") && !endpoint.equals("approval")) {
+        Action action = post.auditAction(body, outcome.ok());
+        if (action != null) {
             Object actor = outcome.session() != null ? outcome.data().get("username")
                     : session == null ? "anonymous" : session.account().id();
-            String action = endpoint.equals("approve") && !bool(body, "approve") ? "deny" : endpoint;
-            logger.info("CrackAuth audit web action={} account={} status={}", action, actor, outcome.status());
+            accounts.audit(session, outcome, action, client, now);
+            logger.info("CrackAuth audit web action={} account={} status={}", action.key(), actor, outcome.status());
         }
         // A stale cookie is cleared, so the page doesn't keep sending it.
         reply(exchange, outcome, session == null && cookie(exchange) != null);
@@ -302,6 +420,7 @@ public final class WebServer {
         data.put("grantMinutes", config.join().grantLifetime().toMinutes());
         data.put("loginTimeoutSeconds", config.join().loginTimeout().toSeconds());
         data.put("rememberDays", config.web().rememberFor().toDays());
+        data.put("passkeys", Passkeys.supported(config.web().publicUrl()));
         data.put("policy", rules);
         return data;
     }
@@ -314,7 +433,7 @@ public final class WebServer {
     private boolean sameOrigin(HttpExchange exchange) {
         Headers headers = exchange.getRequestHeaders();
         String type = headers.getFirst("Content-Type");
-        if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+        if (type == null || !type.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
             return false;
         }
         String origin = headers.getFirst("Origin");
@@ -328,6 +447,7 @@ public final class WebServer {
 
     private static String originOf(String url) {
         try {
+            if (Passkeys.supported(url)) return Passkeys.browserOrigin(url);
             URI uri = URI.create(url);
             return uri.getScheme() + "://" + uri.getRawAuthority();
         } catch (IllegalArgumentException e) {
@@ -336,22 +456,22 @@ public final class WebServer {
     }
 
     private Optional<byte[]> resource(String path) {
-        return files.computeIfAbsent(path, name -> {
+        return Optional.ofNullable(files.computeIfAbsent(path, name -> {
             try (InputStream input = WebServer.class.getResourceAsStream(RESOURCES + name)) {
-                return input == null ? Optional.empty() : Optional.of(input.readAllBytes());
+                return input == null ? null : input.readAllBytes();
             } catch (IOException e) {
-                return Optional.empty();
+                return null;
             }
-        });
+        }));
     }
 
     /** Reads a JSON object body, or returns null when it is missing, too large or not an object. */
-    private static JsonObject readJson(HttpExchange exchange) throws IOException {
+    private static JsonObject readJson(HttpExchange exchange, int limit) throws IOException {
         byte[] body;
         try (InputStream input = exchange.getRequestBody()) {
-            body = input.readNBytes(MAX_BODY_BYTES + 1);
+            body = input.readNBytes(limit + 1);
         }
-        if (body.length > MAX_BODY_BYTES) {
+        if (body.length > limit) {
             return null;
         }
         try {

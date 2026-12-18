@@ -1,26 +1,56 @@
 package dev.tkkr.crackauth.velocity.command;
 
+import dev.tkkr.crackauth.velocity.config.Durations;
+import dev.tkkr.crackauth.common.Usernames;
+import dev.tkkr.crackauth.velocity.storage.Invite;
+
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Parses the uses and expiry an administrator gives {@code /crackauth invite}. */
 final class InviteLimits {
     static final int MAX_USES = 1_000_000;
     private static final Duration MAX_LIFETIME = Duration.ofDays(3660);
-    private static final Pattern DURATION = Pattern.compile("(?:\\d+[mhdw])+");
-    private static final Pattern PART = Pattern.compile("(\\d+)([mhdw])");
-    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd[ ]['T']HH:mm[:ss]",
-            Locale.ROOT);
 
     private InviteLimits() {
+    }
+
+    record Spec(String expiry, Invite.Options options) {}
+
+    static Spec parse(String input) {
+        String[] parts = input.strip().split("\\s+--");
+        String name = null;
+        String description = null;
+        Integer limit = null;
+        for (int i = 1; i < parts.length; i++) {
+            String[] option = parts[i].split("\\s+", 2);
+            if (option.length != 2) throw new IllegalArgumentException("Give a value for each invite option.");
+            String value = option[1].strip();
+            switch (option[0]) {
+                case "name" -> {
+                    if (name != null || !Usernames.valid(value)) throw new IllegalArgumentException("Give one valid Minecraft name.");
+                    name = value;
+                }
+                case "network" -> {
+                    if (limit != null) throw new IllegalArgumentException("Give only one network limit.");
+                    limit = uses(value);
+                    if (limit == null) throw new IllegalArgumentException("Give a numeric network limit.");
+                }
+                case "description" -> {
+                    if (description != null || value.isBlank() || value.length() > 128 || value.chars().anyMatch(Character::isISOControl)) {
+                        throw new IllegalArgumentException("Give one description of up to 128 characters.");
+                    }
+                    description = value;
+                }
+                default -> throw new IllegalArgumentException("Use --name, --network or --description after the expiry.");
+            }
+        }
+        return new Spec(parts[0], new Invite.Options(name, description, limit));
     }
 
     /** Parses a use count, or {@code unlimited} for none, returned as null. */
@@ -52,36 +82,15 @@ final class InviteLimits {
             return null;
         }
         Instant expires;
-        if (DURATION.matcher(value).matches()) {
-            Duration duration = Duration.ZERO;
-            Matcher part = PART.matcher(value);
-            while (part.find()) {
-                long amount;
-                try {
-                    amount = Long.parseLong(part.group(1));
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("That duration is too long.");
-                }
-                if (amount > MAX_LIFETIME.toMinutes()) {
-                    throw new IllegalArgumentException("That duration is too long.");
-                }
-                duration = duration.plus(switch (part.group(2)) {
-                    case "m" -> Duration.ofMinutes(amount);
-                    case "h" -> Duration.ofHours(amount);
-                    case "d" -> Duration.ofDays(amount);
-                    default -> Duration.ofDays(amount * 7);
-                });
-            }
-            if (duration.isZero()) {
-                throw new IllegalArgumentException("The duration must be longer than nothing.");
-            }
-            expires = now.plus(duration);
+        var duration = Durations.parse(value, MAX_LIFETIME);
+        if (duration.isPresent()) {
+            expires = now.plus(duration.get());
         } else {
             try {
                 if (value.length() == 10) {
                     expires = LocalDate.parse(value).plusDays(1).atStartOfDay(zone).toInstant();
                 } else {
-                    expires = LocalDateTime.parse(value.toUpperCase(Locale.ROOT), DATE_TIME).atZone(zone).toInstant();
+                    expires = LocalDateTime.parse(value.replace(' ', 'T')).atZone(zone).toInstant();
                 }
             } catch (DateTimeException e) {
                 throw new IllegalArgumentException("Give the expiry as a duration (30m, 12h, 7d, 2w), a date "

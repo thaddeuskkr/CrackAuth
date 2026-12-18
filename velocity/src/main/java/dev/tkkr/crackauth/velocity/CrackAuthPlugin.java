@@ -25,6 +25,7 @@ import dev.tkkr.crackauth.velocity.security.AddressPrefix;
 import dev.tkkr.crackauth.velocity.security.Lockouts;
 import dev.tkkr.crackauth.velocity.security.PasswordHasher;
 import dev.tkkr.crackauth.velocity.security.RateLimiter;
+import dev.tkkr.crackauth.velocity.storage.Audit;
 import dev.tkkr.crackauth.velocity.storage.AccountStore;
 import dev.tkkr.crackauth.velocity.storage.Databases;
 import dev.tkkr.crackauth.velocity.storage.StoreException;
@@ -77,11 +78,10 @@ public final class CrackAuthPlugin {
     private PasswordHasher hasher;
     private Lockouts lockouts;
     private RateLimiter attempts;
-    private WebServer web;
+    private volatile WebServer web;
     private ExecutorService database;
     private ExecutorService hashing;
     private volatile boolean ready;
-    private volatile boolean migrated;
 
     @Inject
     public CrackAuthPlugin(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
@@ -144,22 +144,22 @@ public final class CrackAuthPlugin {
         AdminCommand.register(this);
         proxy.getScheduler().buildTask(this, this::purge).delay(Duration.ofMinutes(1))
                 .repeat(Duration.ofMinutes(10)).schedule();
-        if (!migrated) {
+        if (!store.migrated()) {
             // Keep trying, so CrackAuth starts working once the database is reachable without a restart.
             proxy.getScheduler().buildTask(this, () -> database.execute(() -> migrate(false)))
                     .delay(Duration.ofSeconds(30)).repeat(Duration.ofSeconds(30)).schedule();
         }
 
         if (settings.web().enabled()) {
-            web = new WebServer(() -> settings, new WebAccounts(() -> settings, store, hasher, names, lockouts,
+            WebServer website = new WebServer(() -> settings, new WebAccounts(() -> settings, store, hasher, names, lockouts,
                     new BrowserApprovals(this)),
                     logger);
             try {
-                web.start();
+                website.start();
+                web = website;
             } catch (Exception e) {
                 logger.error("CrackAuth's website couldn't start on {}:{}: {}", settings.web().bind(),
                         settings.web().port(), e.getMessage());
-                web = null;
             }
         }
         ready = bridge != null;
@@ -230,13 +230,12 @@ public final class CrackAuthPlugin {
                 .filter(name -> proxy.getServer(name).isEmpty()).toList();
     }
 
-    private void migrate(boolean first) {
-        if (migrated) {
+    private synchronized void migrate(boolean first) {
+        if (store.migrated()) {
             return;
         }
         try {
             store.migrate();
-            migrated = true;
             if (!first) {
                 logger.info("CrackAuth reached the database; cracked logins are possible again");
             }
@@ -253,12 +252,14 @@ public final class CrackAuthPlugin {
     }
 
     private void purge() {
-        if (store == null || !migrated) {
+        if (store == null || !store.migrated()) {
             return;
         }
         database.execute(() -> {
             try {
-                store.purge(System.currentTimeMillis());
+                long now = System.currentTimeMillis();
+                store.purge(now);
+                store.purgeAudit(now - settings.auditRetention().toMillis());
             } catch (StoreException e) {
                 logger.warn("CrackAuth couldn't remove expired grants: {}", e.getMessage());
             }
@@ -294,16 +295,16 @@ public final class CrackAuthPlugin {
         Component code = Component.text(session.displayCode(), NamedTextColor.WHITE)
                 .clickEvent(ClickEvent.copyToClipboard(session.displayCode()))
                 .hoverEvent(HoverEvent.showText(Component.text("Click to copy")));
-        long seconds = Math.max(1, (session.joinedAt() + join.loginTimeout().toMillis()
+        long seconds = Math.max(1, (session.expiresAt()
                 - System.currentTimeMillis() + 999) / 1000);
         player.sendMessage(messages.reply(key, Map.of("seconds", Long.toString(seconds)),
                 Map.of("link", linkText, "code", code)));
     }
 
     /** Lets a locked player play: tells the backend and LuckPerms, greets them and records the login. */
-    public boolean completeLogin(Player player, Sessions.Session session, String messageKey, String how) {
+    public boolean completeLogin(Player player, Sessions.Session session, Settings.LoginMethod method) {
         try {
-            if (store.findById(session.accountId()).filter(session::matches).isEmpty()) {
+            if (!gate().current(session)) {
                 player.disconnect(messages.render("disconnect.not-authorized"));
                 return false;
             }
@@ -312,29 +313,39 @@ public final class CrackAuthPlugin {
             player.disconnect(messages.render("disconnect.error"));
             return false;
         }
-        if (!player.isActive() || !sessions.authenticated(session)) {
+        if (!player.isActive() || !sessions.authenticated(session, System.currentTimeMillis())) {
             return false;
         }
         authenticated(player);
-        player.sendMessage(messages.reply(messageKey, Map.of("name", player.getUsername())));
-        logger.info("{} logged in to CrackAuth with {}", player.getUsername(), how);
+        boolean browser = method == Settings.LoginMethod.BROWSER;
+        player.sendMessage(messages.reply(browser ? "login.approved" : "login.success", Map.of("name", player.getUsername())));
+        logger.info("{} logged in to CrackAuth with {}", player.getUsername(), browser ? "their browser" : "a password");
+        recordLogin(session, browser ? Audit.Action.GAME_BROWSER : Audit.Action.GAME_PASSWORD);
+        return true;
+    }
+
+    void recordLogin(Sessions.Session session, Audit.Action action) {
         String address = AddressPrefix.fromBytes(session.address()).getHostAddress();
-        java.time.Duration remember = settings.join().rememberLogin();
+        Settings.Join join = settings.join();
+        Duration remember = switch (action) {
+            case GAME_BROWSER, GAME_PASSWORD -> join.rememberLogin();
+            default -> Duration.ZERO;
+        };
         database.execute(() -> {
             long now = System.currentTimeMillis();
             try {
+                Audit.record(store, session.accountId(), "game", session.username(), action, 200, address, now);
                 store.recordLogin(session.accountId(), address, now);
                 if (!remember.isZero()) {
                     // Joins from this network can skip the login until then. Only a real login sets this, so
                     // skipping never extends it.
-                    store.rememberLogin(session.accountId(), session.authVersion(), session.address(),
+                    store.rememberLogin(session.accountId(), session.authVersion(), session.address(), join.prefix(),
                             now + remember.toMillis(), now);
                 }
             } catch (StoreException e) {
-                logger.warn("CrackAuth couldn't record {}'s login: {}", player.getUsername(), e.getMessage());
+                logger.warn("CrackAuth couldn't record {}'s login: {}", session.username(), e.getMessage());
             }
         });
-        return true;
     }
 
     /** Completes once the player has left the proxy, or after three seconds. */
@@ -416,12 +427,16 @@ public final class CrackAuthPlugin {
         return hashing;
     }
 
-    boolean webRunning() {
+    WebServer website() {
+        return web;
+    }
+
+    public boolean webRunning() {
         return web != null;
     }
 
     boolean ready() {
-        return ready && migrated;
+        return ready && store.migrated();
     }
 
     public void signOutPlayer(UUID playerId) {

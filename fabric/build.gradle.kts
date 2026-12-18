@@ -3,14 +3,14 @@ plugins {
     id("net.fabricmc.fabric-loom")
 }
 
-// One target per Minecraft minor version, built against the first release of that minor version, using the same
-// Fabric API and Loader versions as Moonbase's Fabric targets.
+// Release jars target the first release of the minor. Patch targets check the same code on newer games.
 val minecraftVersion = project.name.removePrefix("fabric-")
 val (fabricApiVersion, fabricLoaderVersion) = when (minecraftVersion) {
     "26.1" -> "0.145.1+26.1" to "0.18.4"
     "26.2" -> "0.161.1+26.2" to "0.18.4"
     "26.3" -> "0.161.0+26.3" to "0.19.5"
     "26.4" -> "0.169.2+26.4" to "0.20.1"
+    "26.4.1" -> "0.169.5+26.4.1" to "0.20.1"
     else -> error("Unsupported Fabric target: $minecraftVersion")
 }
 

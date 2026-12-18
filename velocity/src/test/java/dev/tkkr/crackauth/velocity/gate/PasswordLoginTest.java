@@ -29,8 +29,8 @@ class PasswordLoginTest {
     private Sessions.Session session(String name, String password, Account.Status status) throws Exception {
         TestSupport.account(store, name, hasher.hash(password), status);
         Account account = store.find(Usernames.key(name)).orElseThrow();
-        sessions.expect(account, HOME, "203.0.113.7/32", 0);
-        return sessions.start(Usernames.offlineId(name), name, HOME, false, 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 0);
+        return sessions.start(Usernames.offlineId(name), name, HOME, settings.join(), 1).orElseThrow();
     }
 
     @Test
@@ -56,8 +56,8 @@ class PasswordLoginTest {
             lockouts.fail("steve", "203.0.113.7/32", 10);
         }
         Account account = store.find("steve").orElseThrow();
-        sessions.expect(account, HOME, "203.0.113.7/32", 20);
-        Sessions.Session again = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 20).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "203.0.113.7/32", false, settings.join()), 20);
+        Sessions.Session again = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 20).orElseThrow();
 
         assertInstanceOf(PasswordLogin.LockedOut.class, login.attempt(again, "correct horse", 20));
     }
@@ -65,7 +65,7 @@ class PasswordLoginTest {
     @Test
     void refusesAnAccountBannedWhileConnected() throws Exception {
         Sessions.Session session = session("Steve", "correct horse", Account.Status.ACTIVE);
-        store.setStatus("steve", Account.Status.DISABLED);
+        store.changeStatus("steve", Account.Status.DISABLED);
 
         assertInstanceOf(PasswordLogin.AccountGone.class, login.attempt(session, "correct horse", 10));
     }
@@ -74,7 +74,7 @@ class PasswordLoginTest {
     void upgradesOldHashesAfterALogin() throws Exception {
         Sessions.Session session = session("Steve", "correct horse", Account.Status.ACTIVE);
         assertTrue(store.rehash(store.findById(session.accountId()).orElseThrow(),
-                new PasswordHasher(9000, 1, 1).hash("correct horse")));
+                new PasswordHasher(4096, 1, 1).hash("correct horse")));
 
         assertInstanceOf(PasswordLogin.Success.class, login.attempt(session, "correct horse", 10));
         assertFalse(hasher.needsRehash(store.find("steve").orElseThrow().passwordHash()));
@@ -85,17 +85,17 @@ class PasswordLoginTest {
         TestSupport.account(store, "Steve", "hash", Account.Status.ACTIVE);
         Account account = store.find("steve").orElseThrow();
 
-        sessions.expect(account, HOME, "n", 0);
-        assertTrue(sessions.start(Usernames.offlineId("Alex"), "Alex", HOME, false, 1).isEmpty());
-        sessions.expect(account, HOME, "n", 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", new byte[]{1, 2, 3, 4}, false, 1).isEmpty());
-        sessions.expect(account, HOME, "n", 0);
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 60_000).isEmpty());
-        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 1).isEmpty());
-        sessions.expect(account, HOME, "n", 0);
-        Sessions.Session session = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, false, 1).orElseThrow();
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
+        assertTrue(sessions.start(Usernames.offlineId("Alex"), "Alex", HOME, settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", new byte[]{1, 2, 3, 4}, settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 60_000).isEmpty());
+        assertTrue(sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 1).isEmpty());
+        sessions.expect(new JoinGate.Offline(account, HOME, "n", false, settings.join()), 0);
+        Sessions.Session session = sessions.start(Usernames.offlineId("Steve"), "Steve", HOME, settings.join(), 1).orElseThrow();
         assertTrue(sessions.locked(Usernames.offlineId("Steve")));
-        session.authenticate();
+        sessions.authenticated(session, session.joinedAt());
         assertFalse(sessions.locked(Usernames.offlineId("Steve")));
     }
 }

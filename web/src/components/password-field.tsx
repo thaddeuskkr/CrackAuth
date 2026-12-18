@@ -10,7 +10,7 @@ type Props = {
   name: string
   value: string
   onChange: (value: string) => void
-  autoComplete: "current-password" | "new-password"
+  autoComplete: "current-password" | "new-password" | "one-time-code"
   description?: React.ReactNode
   invalid?: boolean
   describedBy?: string

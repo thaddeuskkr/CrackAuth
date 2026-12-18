@@ -9,7 +9,7 @@ import java.util.HexFormat;
 import java.util.regex.Pattern;
 
 /**
- * Invite tokens: 256 random bits from {@link SecureRandom}, written as 43 URL-safe base64 characters. They can't be
+ * Invite and password reset tokens: 256 random bits from {@link SecureRandom}, written as 43 URL-safe base64 characters. They can't be
  * guessed or enumerated, and only a SHA-256 hash of each is stored, so the database holds no usable token.
  */
 public final class InviteTokens {

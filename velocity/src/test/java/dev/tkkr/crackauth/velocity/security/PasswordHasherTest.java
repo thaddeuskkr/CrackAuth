@@ -69,6 +69,18 @@ class PasswordHasherTest {
     }
 
     @Test
+    void importedCostsAreFloorsDuringAutomaticUpgrades() {
+        String stronger = new PasswordHasher(32768, 3, 2).hash("sample");
+        assertFalse(hasher.needsRehash(stronger));
+        String mixed = new PasswordHasher(32768, 1, 2).hash("sample");
+        assertTrue(hasher.needsRehash(mixed));
+        String upgrade = hasher.upgradedHash("sample", mixed);
+        assertTrue(upgrade.startsWith("$argon2id$v=19$m=32768,t=2,p=2$"));
+        assertTrue(hasher.verify("sample", upgrade));
+        assertFalse(hasher.needsRehash(upgrade));
+    }
+
+    @Test
     void usesAFreshSaltEveryTime() {
         assertFalse(hasher.hash("same password").equals(hasher.hash("same password")));
     }

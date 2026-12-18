@@ -3,6 +3,7 @@ package dev.tkkr.crackauth.velocity.security;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Counts wrong passwords per account and network, in game and on the website together, and locks that pair out after
@@ -14,6 +15,7 @@ public final class Lockouts {
     }
 
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final AtomicLong nextCleanup = new AtomicLong();
     private volatile int maxFailures;
     private volatile long durationMillis;
 
@@ -51,7 +53,8 @@ public final class Lockouts {
             }
             return new Entry(failures, entry.windowStart, 0);
         });
-        if (entries.size() > 50_000) {
+        long next = nextCleanup.get();
+        if (now >= next && nextCleanup.compareAndSet(next, now + 60_000)) {
             entries.values().removeIf(entry -> entry.lockedUntil <= now && now - entry.windowStart >= duration);
         }
         return locked[0];

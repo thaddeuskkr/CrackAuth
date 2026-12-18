@@ -103,23 +103,30 @@ crackauth:
   usage: '<red>Usage: <click:suggest_command:"<suggestion>"><hover:show_text:"Click to fill in <suggestion>"><usage></hover></click></red>'
   # What each command does, for /crackauth help <command>.
   descriptions:
+    audit: 'Show the ten latest security events. Use an account name to filter, or - for all. Pass an event ID to see older entries.'
     ban: 'Disable an account, sign its browsers out, and disconnect the player if they''re online.'
     doctor: 'Ping configured servers and check the database, website and backend handshakes.'
     status: 'Show service status and the last handshake observed on each server.'
     delete: 'Delete an account, and disconnect the player if they''re online.'
     help: 'Show the commands available to you, or detailed help for one command.'
     info: 'Show an account''s status, UUID, sign-up and last login.'
+    inviteinfo: 'Show the creator, restrictions, usage and current accounts for an invite ID.'
     invite: 'Create an invite link: 1 use and 7d unless you say otherwise. The expiry is a duration (30m, 12h, 7d, 2w), a date (2026-12-31), a date and time (2026-12-31 18:00), or never.'
     invites: 'List the invite links that still work, with their uses and expiry.'
     policy: 'Show the password policy.'
     protect: 'Keep a name from ever being used without a Minecraft account.'
     reload: 'Reload config.yml and messages.yml, apart from the database, secret and web server settings.'
     rename: 'Rename an account, with the same checks as sign-up. The player keeps their UUID and data, and is disconnected if online.'
-    resetpassword: 'Set a new random password that meets the policy and show it once. Signs every browser out and disconnects the player if online.'
+    resetpassword: 'Create a single-use password reset link. Using it signs the player out everywhere.'
     revoke: 'Stop an invite link from working. Accounts it created are kept.'
     signout: 'Sign out every browser, disconnect the player, and revoke join grants and remembered logins.'
     unban: 'Re-enable a disabled account.'
     unprotect: 'Release a protected name. Mojang is still asked on every cracked login.'
+  # Security events. <id>, <time>, <actor>, <action>, <subject>, <result> (HTTP-style code), <address>.
+  audit-entry: '<dark_gray>#<id></dark_gray> <gray><time></gray> <white><actor> · <action> · <subject></white> <gray>(<result>) <address></gray>'
+  audit-empty: '<gray>No matching security events.</gray>'
+  # <target>: account name or -. <before>: oldest event ID on this page.
+  audit-more: '<click:run_command:"/crackauth audit <target> <before>"><hover:show_text:"Show earlier events"><green><u>Older events</u></green></hover></click> <gray>/crackauth audit <target> <before></gray>'
   invalid-name: '<red><name> isn''t a valid name.</red>'
   no-account: '<red>No account is named <name>.</red>'
   # <error>: what the database driver said.
@@ -167,12 +174,20 @@ crackauth:
   invite-expires-never: 'never expires'
   # <time>: when.
   invite-expires-at: 'expires <time>'
+  # Invite inspection. Names are current account names, including renamed players. No token is shown.
+  invite-unknown: '<red>No invite #<id>.</red>'
+  invite-info: |-
+    <gold>Invite #<id></gold> <gray>by <creator> on <created></gray>
+    <gray>Uses: <used>, <expires>. Revoked: <revoked></gray>
+    <gray>Name: <name> · Per network: <network> · Description: <description></gray>
+    <gray>Accounts (page <page>): <accounts></gray>
+  invite-more: '<click:run_command:"/crackauth inviteinfo <id> <page>"><hover:show_text:"Show more accounts"><green>Next page</green></hover></click>'
   invites-none: '<gray>No invite links work right now. Create one with <click:suggest_command:"/crackauth invite "><hover:show_text:"Click to fill in /crackauth invite"><white>/crackauth invite</white></hover></click>.</gray>'
   # <count>: how many follow, one invites-entry each.
   invites-header: '<gold>Working invite links: <count></gold>'
   # <id>, <expires> (as in invite-created). <used>: invites-used or invites-used-unlimited. <by>: invites-by, or
-  # nothing. <revoke>: invites-revoke.
-  invites-entry: '<white>#<id></white><gray>  <used>, <expires><by>  </gray><revoke>'
+  # nothing. <description>: optional label. <revoke>: invites-revoke.
+  invites-entry: '<click:run_command:"/crackauth inviteinfo <id>"><hover:show_text:"Show restrictions and accounts"><white>#<id></white><gray><description></gray></hover></click><gray>  <used>, <expires><by>  </gray><revoke>'
   # <uses>: how many accounts it created. <max>: its limit.
   invites-used: '<uses>/<max> used'
   invites-used-unlimited: '<uses> used'
@@ -190,8 +205,13 @@ crackauth:
     <gold>New passwords need:</gold>
     <rules>
     <dark_gray>Change password-policy in config.yml, then <click:run_command:"/crackauth reload"><hover:show_text:"Click to run /crackauth reload"><u>/crackauth reload</u></hover></click>.</dark_gray>
-  # <password>: the new password, click to copy.
-  password-reset: '<green>New password for <name>: </green><white><hover:show_text:''Click to copy''><password></hover></white><gray>  Give it to them privately; they should change it on the website.</gray>'
+  # <link>: the private reset link, click to copy. <minutes>: how long it works.
+  reset-link: |-
+    <green>Password reset link for <name>:</green>
+    <aqua><hover:show_text:'Click to copy'><link></hover></aqua>
+    <gray>Share privately. Works once for <minutes> minutes and replaces any earlier link.</gray>
+  reset-inactive: '<red>No active account named <name>.</red>'
+  reset-unavailable: '<red>The CrackAuth website needs to be enabled and running to issue password reset links. Check /crackauth doctor.</red>'
   # <count>: how many browsers were signed out. <forgotten>: signed-out-forgotten, or nothing.
   signed-out: '<green>Signed <name> out of every browser (<count> signed in).<forgotten></green>'
   # <count>: how many remembered logins were forgotten.
@@ -205,6 +225,18 @@ crackauth:
 
 # /crackauth status and doctor. <age> is the time since the last observation in seconds.
 health:
+  # Doctor reports the time to acquire a connection and check the schema, plus a pool snapshot.
+  latency: '<gray>Database check took <ms> ms.</gray>'
+  pool: '<gray>Pool: <active> active, <idle> idle, maximum <max>, <waiting> waiting.</gray>'
+  # Public URL check from the proxy, using the configured client address header.
+  probe-forwarded: '<green>Public website reached this instance. Accepted a forwarded address via <header>.</green>'
+  probe-direct: '<yellow>Public website reached this instance without a distinct forwarded address. If proxied, check <header> and trusted-proxies.</yellow>'
+  probe-failed: '<red>Public website check failed. Check DNS, TLS, proxies and HEAD /api/config.</red>'
+  # Registration and plugin overlap warnings.
+  command-conflict: '<red>CrackAuth does not own /<command>. Check other plugins before using this command.</red>'
+  auth-plugin: '<yellow>Another authentication plugin is installed: <plugin>. Check for overlapping login rules.</yellow>'
+  # Counts of terminal backend handshake outcomes since startup.
+  totals: '<gray><server> since startup: <confirmed> confirmed, <failed> failed.</gray>'
   database: '<green>Database connected and schema current.</green>'
   database-error: '<red>Database or schema unavailable. Check the database settings and migration logs.</red>'
   protocol: '<green>Proxy secret loaded. Backend protocol v<version>.</green>'

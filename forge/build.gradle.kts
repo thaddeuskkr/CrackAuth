@@ -3,13 +3,14 @@ plugins {
     id("net.minecraftforge.gradle")
 }
 
-// One target per Minecraft minor version, built against the first Forge release for it, like Moonbase's Forge targets.
+// Build release jars against the first Forge release for each minor. Test patches separately.
 // Forge raises its major version with every Minecraft release, so the accepted range covers that minor's majors.
 val minecraftVersion = project.name.removePrefix("forge-")
 // Forge, unlike NeoForge, doesn't describe a mod's data pack itself, so pack.mcmeta carries that release's format.
 val (forgeVersion, forgeVersionRange, dataPackFormat) = when (minecraftVersion) {
     "26.3" -> Triple("26.3-66.0.0", "[66,67)", 121)
-    "26.4" -> Triple("26.4-67.0.0", "[67,68)", 129)
+    "26.4" -> Triple("26.4-67.0.0", "[67,69)", 129)
+    "26.4.1" -> Triple("26.4.1-68.0.0", "[67,69)", 129)
     else -> error("Unsupported Forge target: $minecraftVersion")
 }
 val minecraftVersionRange = minecraftVersion.split('.').let { (major, minor) -> "[$major.$minor,$major.${minor.toInt() + 1})" }
